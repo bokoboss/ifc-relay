@@ -26,7 +26,7 @@ from revision_service import compare_project_identity, inspect_project_identity,
 from project_paths import base_network_path, engine_path, project_root
 from state_store import ProjectStateStore
 from vissim_com import describe as vissim_describe
-from version import APP_VERSION, PROJECT_STATE_VERSION, versions
+from version import APP_VERSION, PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION, versions
 from gate_service import checklist_markdown, evaluate_gate, gate_message_th
 from vissim_build_service import (build_preflight, build_progress, build_vissim_model, progress_finish,
                                   progress_start, validate_engine_input)
@@ -287,8 +287,9 @@ def semantic_download_name(path: Path) -> str:
     return path.name.split("_geometry_v03.")[0] + "_geometry_v03.json"
 
 
-def current_semantic_path_or_404() -> Path:
-    state = store.read()
+def current_semantic_path_or_404(state: dict[str, Any] | None = None) -> Path:
+    if state is None:
+        state = store.read()
     semantic = state.get("semantic") or {}
     path_text = semantic.get("path")
     if not path_text:
@@ -950,6 +951,7 @@ def generate_ifc_semantic() -> dict[str, Any]:
 
         state["semantic"] = {
             "status": "ready",
+            "converter_version": SEMANTIC_CONVERTER_VERSION,
             # Selection or plan edits changed while this model was being generated.
             "stale": changed_meanwhile,
             "path": str(output_path),
@@ -980,11 +982,13 @@ def generate_ifc_semantic() -> dict[str, Any]:
     }
 
 
-def current_semantic_path_not_stale() -> Path:
+def current_semantic_path_not_stale(state: dict[str, Any] | None = None) -> Path:
     """Engine-facing exports never hand out a model that no longer matches the
     selection or plan edits (F-03)."""
-    path = current_semantic_path_or_404()
-    if (store.read().get("semantic") or {}).get("stale", False):
+    if state is None:
+        state = store.read()
+    path = current_semantic_path_or_404(state)
+    if (state.get("semantic") or {}).get("stale", False):
         raise HTTPException(
             status_code=409,
             detail="โมเดลคนเดินไม่ตรงกับการเลือก/การแก้ไขล่าสุด · กด \"เตรียมโมเดลคนเดิน\" อีกครั้งก่อนดาวน์โหลดหรือส่งออก",
@@ -996,9 +1000,10 @@ def current_semantic_path_not_stale() -> Path:
 def get_ifc_semantic(draft: bool = False) -> dict[str, Any]:
     """The current pedestrian model. A stale model is returned only with
     ``draft=1`` (the UI showing what is on screen) and is then marked stale."""
-    path = current_semantic_path_or_404() if draft else current_semantic_path_not_stale()
+    state = store.read()
+    path = current_semantic_path_or_404(state) if draft else current_semantic_path_not_stale(state)
     model = json.loads(path.read_text(encoding="utf-8"))
-    if draft and (store.read().get("semantic") or {}).get("stale", False):
+    if draft and (state.get("semantic") or {}).get("stale", False):
         model["stale"] = True
     return model
 
@@ -1058,8 +1063,8 @@ def current_build_result_or_404() -> dict[str, Any]:
 
 @app.post("/api/validate")
 def validate_current_semantic() -> dict[str, Any]:
-    semantic_path = current_semantic_path_or_404()
     state = store.read()
+    semantic_path = current_semantic_path_or_404(state)
     semantic = state.get("semantic") or {}
     if semantic.get("stale", False):
         raise HTTPException(
@@ -1349,7 +1354,7 @@ def _gate_passed_quiet(state: dict[str, Any]) -> bool:
 
 def _current_gate(state: dict[str, Any], validation: dict[str, Any] | None = None,
                   semantic_path: Path | None = None) -> dict[str, Any]:
-    semantic_path = semantic_path or current_semantic_path_or_404()
+    semantic_path = semantic_path or current_semantic_path_or_404(state)
     semantic_model = json.loads(semantic_path.read_text(encoding="utf-8"))
     if validation is None:
         build = state.get("build") or {}
@@ -1396,8 +1401,8 @@ def get_build_progress() -> dict[str, Any]:
 
 
 def _build_current_semantic_in_vissim() -> dict[str, Any]:
-    semantic_path = current_semantic_path_or_404()
     state = store.read()
+    semantic_path = current_semantic_path_or_404(state)
     semantic = state.get("semantic") or {}
     if semantic.get("stale", False):
         raise HTTPException(

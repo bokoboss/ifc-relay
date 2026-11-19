@@ -46,12 +46,17 @@ def test_height_only_far_landing_is_not_an_exact_endpoint_match(tmp_path):
     b.slab([(0, 0), (10, 0), (10, 6), (0, 6)], 0, b.storeys[0])
     stair = b.stair(b.storeys[0])
     b.flight(2, 6, 1, 2, 0, 1.7, parent=stair)
-    b.slab([(100, 1), (102, 1), (102, 3), (100, 3)], 1.7, None,
-           predefined="LANDING", parent=stair)
+    landing = b.slab([(100, 1), (102, 1), (102, 3), (100, 3)], 1.7, None,
+                     predefined="LANDING", parent=stair)
     sem = semantic_for(b.write(tmp_path / "far.ifc"), {stair.GlobalId: "include"})
     [vc] = sem["vertical_connections"]
     assert vc["level_match"]["end"] != "exact"
     assert vc["endpoint_support"]["end"]["status"] == "unresolved"
+    support = vc["endpoint_support"]["end"]
+    candidate = next(c for c in support["candidates"] if c["source_global_id"] == landing.GlobalId)
+    assert candidate["reason"] == "insufficient_xy_contact"
+    assert candidate["xy_gap_m"] == pytest.approx(94) and candidate["contact_m"] == 0
+    assert candidate["delta_z_m"] == pytest.approx(0)
     assert any(d["code"] == "stair_endpoint_unresolved" for d in sem["ifc_semantic"]["diagnostics"])
 
 

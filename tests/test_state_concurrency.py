@@ -6,6 +6,7 @@ import threading
 
 import pytest
 from fastapi import HTTPException
+from version import SEMANTIC_CONVERTER_VERSION
 
 
 @pytest.fixture()
@@ -58,7 +59,8 @@ def test_concurrent_writes_never_share_a_temp_file(tmp_path):
 def test_long_job_result_is_not_written_over_a_changed_model(app_module, tmp_path):
     sem = tmp_path / "model.json"
     sem.write_text("{}", encoding="utf-8")
-    app_module.store.write({"semantic": {"path": str(sem), "stale": False}, "build": {}})
+    app_module.store.write({"semantic": {"path": str(sem), "stale": False,
+                                         "converter_version": SEMANTIC_CONVERTER_VERSION}, "build": {}})
     app_module.commit_build_status(sem, {"status": "validated"})
     assert app_module.store.read()["build"] == {"status": "validated"}
 

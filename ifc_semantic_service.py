@@ -1075,6 +1075,8 @@ def build_semantic_model(
         "vertical_connections": vertical_connections,
     })
     finalize_landing_ledger(landing_ledger, slab_candidates, areas, obstacles, levels)
+    from railing_diagnostics import railing_interference
+    railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id)
     for entry in landing_ledger:
         if entry["outcome"] == "unresolved":
             diag("landing_unresolved", [entry["source_global_id"] or str(entry["source_entity_id"])],
@@ -1187,6 +1189,7 @@ def build_semantic_model(
             "gap_repairs": gap_repairs,
             "diagnostics": diagnostics,
             "landing_ledger": landing_ledger,
+            "railing_interference": railing_review,
             "verification": {"geometry_valid": None,
                              "landing_geometry_valid": all(e["outcome"] != "unresolved" for e in landing_ledger),
                              "connectivity_valid": not connectivity.get("error") and "zones" in connectivity

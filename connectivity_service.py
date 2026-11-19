@@ -29,8 +29,8 @@ from semantic_geometry import polygon_components
 MIN_ZONE_AREA = 1.0
 # Obstacles starting this high above their level do not block walking.
 HEADROOM_CLEAR = 2.0
-# Tolerance when testing whether a stair end touches walking space.
-END_TOUCH = 1e-5
+# The Geometry Engine requires more than this intersection area at a ramp end.
+END_AREA_M2 = 1e-6
 
 
 def _poly(points: list[list[float]] | None) -> Polygon | None:
@@ -74,12 +74,12 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
     blockers: dict[int, list[Any]] = {}
     for key in ("walls", "columns", "obstacles"):
         for rec in model.get(key, []):
-            if rec.get("type") == "walkable_void_mask":
-                geom = _footprint(rec)          # holes in the floor block like obstacles
-            elif float(rec.get("z_offset") or 0.0) >= HEADROOM_CLEAR:
-                continue
-            else:
-                geom = _footprint(rec)
+            if rec.get("type") != "walkable_void_mask":
+                base = float(rec.get("z_offset") or 0.0)
+                height = rec.get("height")
+                if base >= HEADROOM_CLEAR or (height is not None and base + float(height) <= 0):
+                    continue
+            geom = _footprint(rec)
             if geom is not None and not geom.is_empty:
                 blockers.setdefault(int(rec["level_key"]), []).append(geom)
 
@@ -119,8 +119,13 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         return i
 
     def touching(level_key: int, end: Any) -> list[int]:
-        probe = end.buffer(END_TOUCH)
-        return [i for i in by_level.get(level_key, []) if nodes[i]["geom"].intersects(probe)]
+        hits = []
+        for i in by_level.get(level_key, []):
+            contact = nodes[i]["geom"].intersection(end)
+            # Older inputs can supply an explicit edge instead of a ramp polygon.
+            if contact.area > END_AREA_M2 or (end.geom_type == "LineString" and contact.length > 0):
+                hits.append(i)
+        return hits
 
     stair_links = []
     dangling = []
@@ -131,10 +136,11 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         for end, geom in (("start", bottom), ("end", top)):
             key = int(vc[f"{end}_level"])
             support = vc.get("endpoint_support", {}).get(end, {})
-            z = float(levels.get(key, {}).get("z", 0)) + float(vc.get(f"{end}_z_offset") or 0)
+            level_z = float(levels.get(key, {}).get("z", 0))
+            z = level_z + float(vc.get(f"{end}_z_offset") or 0)
             if support.get("status") == "unresolved":
                 hit, reason = [], support.get("reason", "unsupported_endpoint")
-            elif abs(z - float(support.get("surface_z", z))) > .005:
+            elif abs(z - float(support.get("surface_z", level_z))) > .005:
                 hit, reason = [], "endpoint_z_mismatch"
             else:
                 hit = touching(key, geom)

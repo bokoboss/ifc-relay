@@ -1,14 +1,57 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
 import time
 import uuid
 from pathlib import Path
+from functools import lru_cache
 from typing import Any
 
-from version import PROJECT_STATE_VERSION
+from version import PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION
+
+
+@lru_cache(maxsize=8)
+def _file_digest(path: Path, size: int, mtime_ns: int, ctime_ns: int) -> str:
+    # The stat values invalidate the cache if the candidate is replaced.
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _recover_paths(state: dict[str, Any], runtime: Path) -> None:
+    upload = state.get("upload") or {}
+    if not upload.get("path"):
+        return
+    original = Path(upload["path"])
+    if original.is_file() or original.parent.name != "uploads":
+        return
+    semantic = state.get("semantic")
+    if semantic:
+        semantic["stale"] = True
+    # Only the corresponding managed upload may carry these engineering decisions.
+    target = runtime / "uploads" / original.name
+    try:
+        if not upload.get("sha256") or not target.is_file():
+            return
+        stat = target.stat()
+        if _file_digest(target, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != upload["sha256"]:
+            return
+    except OSError:
+        return
+    upload["path"] = str(target)
+    analysis = state.get("analysis") or {}
+    if analysis.get("source_file") and Path(analysis["source_file"]) == original:
+        analysis["source_file"] = str(target)
+    if semantic and semantic.get("path"):
+        previous = Path(semantic["path"])
+        draft = runtime / "semantic" / previous.name
+        if previous.parent == original.parent.parent / "semantic" and draft.is_file():
+            semantic["path"] = str(draft)
 
 
 class ProjectStateStore:
@@ -43,7 +86,12 @@ class ProjectStateStore:
                     },
                 }
 
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            state = json.loads(self.path.read_text(encoding="utf-8"))
+            _recover_paths(state, self.path.parent)
+            semantic = state.get("semantic")
+            if semantic and semantic.get("converter_version") != SEMANTIC_CONVERTER_VERSION:
+                semantic["stale"] = True
+            return state
 
     def write(self, state: dict[str, Any]) -> None:
         with self.lock:
