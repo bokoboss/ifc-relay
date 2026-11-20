@@ -24,7 +24,7 @@ from model_jobs import JobFailed
 from ifc_service import ifcopenshell_version
 from revision_service import compare_project_identity, inspect_project_identity, report_messages
 from project_paths import base_network_path, engine_path, project_root
-from state_store import ProjectStateStore, file_sha256, verified_upload_path
+from state_store import ProjectStateStore, UploadProof, file_sha256, prove_upload
 from vissim_com import describe as vissim_describe
 from version import APP_VERSION, PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION, versions
 from gate_service import checklist_markdown, evaluate_gate, gate_message_th
@@ -181,6 +181,25 @@ def current_upload_or_404(state: dict[str, Any] | None = None) -> Path:
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Imported file is missing: {path}")
     return path
+
+
+UPLOAD_CHANGED_DETAIL = "ไฟล์ IFC ไม่ตรงกับ SHA-256 ที่ยืนยันไว้หรือถูกแก้ไข · กรุณาเลือกไฟล์ IFC ใหม่"
+
+
+def prove_current_upload(state: dict[str, Any] | None = None) -> UploadProof:
+    """The current IFC after a full-content check, for work that consumes its bytes.
+
+    ``current_upload_or_404`` only locates the file; this hashes it (outside the
+    state lock) so a wrong or edited revision is never audited, meshed or converted
+    under the SHA-256 of another. The caller hands the proof to ``reread_state_for``
+    after the job so a file changed in between discards the result."""
+    if state is None:
+        state = store.read()
+    path = current_upload_or_404(state)
+    proof = prove_upload({**state["upload"], "path": str(path)}, store.path.parent, proof=True)
+    if proof is None or proof.path != path:
+        raise HTTPException(status_code=409, detail=UPLOAD_CHANGED_DETAIL)
+    return proof
 
 
 # Heavy IFC work (audit, tessellation, pedestrian model, stairs) runs as jobs in
@@ -622,7 +641,8 @@ def cancel_import(request: ImportConfirmation) -> dict[str, Any]:
 @app.post("/api/analyze")
 def analyze() -> dict[str, Any]:
     state = store.read()
-    path = current_upload_or_404(state)
+    proof = prove_current_upload(state)
+    path = proof.path
     suffix = path.suffix.lower()
 
     if suffix == ".ifc":
@@ -645,9 +665,11 @@ def analyze() -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=job_error_detail(exc, "IFC audit failed"))
 
         revision = state.get("revision") or {}
+        previous_proof = None
         if revision.get("status") == "pending":
             try:
-                previous_path = verified_upload_path(revision.get("previous_upload") or {}, store.path.parent)
+                previous_proof = prove_upload(revision.get("previous_upload") or {}, store.path.parent, proof=True)
+                previous_path = previous_proof.path if previous_proof else None
                 carried, report = model_jobs.run(
                     "revision", "revision_service:compare_revisions",
                     previous_path, path, (state.get("selection") or {}).get("overrides", {}),
@@ -666,7 +688,7 @@ def analyze() -> dict[str, Any]:
             result["warnings"] = report_messages(state["revision"]) + list(result.get("warnings") or [])
 
         with store.lock:
-            fresh = reread_state_for(path)
+            fresh = reread_state_for(path, proof, previous_proof)
             if revision.get("status") == "pending":       # carry-over computed above
                 fresh["revision"] = state["revision"]
                 fresh.setdefault("selection", {"mode": "auto"})["overrides"] = state["selection"]["overrides"]
@@ -700,6 +722,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
 
     if not state.get("analysis"):
         raise HTTPException(status_code=400, detail="ต้องตรวจ IFC ก่อนโหลดโมเดล 3D")
+    proof = prove_current_upload(state)
 
     sha = state["upload"]["sha256"]
     cache_path = ifc_cache_path(sha, request.mode, request.storey_ids, request.tier)
@@ -726,7 +749,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
     prune_geometry_cache(keep=view_path)
 
     with store.lock:
-        state = reread_state_for(path)
+        state = reread_state_for(path, proof)
         previous_loaded = set((state.get("geometry") or {}).get("loaded_storey_ids", []))
         requested = {int(v) for v in request.storey_ids}
         loaded_storeys = sorted(previous_loaded | requested) if request.append else sorted(requested)
@@ -823,6 +846,8 @@ class StairBulkUpdate(BaseModel):
 def _stair_overview_for(path: Path, sha: str, overrides: dict[str, str]) -> dict[str, Any]:
     try:
         return _cached_stair_overview(str(path), sha, tuple(sorted(overrides.items())))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=job_error_detail(exc, "Stair overview failed"))
 
@@ -831,9 +856,17 @@ def _stair_overview_for(path: Path, sha: str, overrides: dict[str, str]) -> dict
 def _cached_stair_overview(path: str, source_sha256: str,
                            overrides: tuple[tuple[str, str], ...]) -> dict[str, Any]:
     # Keep only small summaries; a changed IFC or selection cannot reuse an old decision.
-    source = Path(path)
-    return model_jobs.run("stairs", "ifc_vertical_service:stair_overview_for_file", source, dict(overrides),
-                          files=[source], kind="open")
+    # Runs only on a cache miss (the cache key is the verified content hash), so the
+    # full-content check costs nothing on a hit and an exception is never cached.
+    proof = prove_upload({"path": path, "sha256": source_sha256}, store.path.parent, proof=True)
+    if proof is None:
+        raise HTTPException(status_code=409, detail=UPLOAD_CHANGED_DETAIL)
+    source = proof.path
+    result = model_jobs.run("stairs", "ifc_vertical_service:stair_overview_for_file", source, dict(overrides),
+                            files=[source], kind="open")
+    if not proof.still_valid():
+        raise HTTPException(status_code=409, detail=UPLOAD_CHANGED_DETAIL)
+    return result
 
 
 @app.get("/api/stairs")
@@ -906,6 +939,7 @@ def generate_ifc_semantic() -> dict[str, Any]:
 
     if (state.get("geometry") or {}).get("status") != "loaded":
         raise HTTPException(status_code=400, detail="ต้องโหลดโมเดล 3D ก่อนเตรียมโมเดลคนเดิน")
+    proof = prove_current_upload(state)
 
     overrides = (state.get("selection") or {}).get("overrides", {})
 
@@ -937,7 +971,7 @@ def generate_ifc_semantic() -> dict[str, Any]:
 
     with store.lock:
         used_overrides, used_edits = dict(overrides), list(state.get("manual_edits") or [])
-        state = reread_state_for(path)
+        state = reread_state_for(path, proof)
         changed_meanwhile = (dict((state.get("selection") or {}).get("overrides", {})) != used_overrides
                              or list(state.get("manual_edits") or []) != used_edits)
 
@@ -1081,11 +1115,13 @@ def validate_current_semantic() -> dict[str, Any]:
     return result
 
 
-def reread_state_for(path: Path) -> dict[str, Any]:
+def reread_state_for(path: Path, *proofs: UploadProof | None) -> dict[str, Any]:
     """Fresh project state after a long job, refusing to write results for a file
-    that is no longer the current upload (another import happened meanwhile)."""
+    that is no longer the current upload (another import happened meanwhile) or
+    whose bytes changed after they were verified and before the job finished."""
     state = store.read()
-    if state.get("recovery_error") or str((state.get("upload") or {}).get("path")) != str(path):
+    if (state.get("recovery_error") or str((state.get("upload") or {}).get("path")) != str(path)
+            or not all(proof.still_valid() for proof in proofs if proof is not None)):
         raise HTTPException(status_code=409, detail="ไฟล์ IFC ถูกเปลี่ยนระหว่างประมวลผล · ผลนี้ถูกยกเลิก")
     return state
 

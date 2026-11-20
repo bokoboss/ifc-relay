@@ -61,6 +61,16 @@ from semantic_walls import (  # noqa: E402,F401
 
 # Default first keys per engine-facing collection. They are kept whenever the
 # collection fits below the next default, so small models keep their keys.
+# Applied by the Geometry Engine to any wall, column or obstacle that has no own
+# height / z_offset; the connectivity diagnostic reads the same values.
+MODEL_DEFAULTS: dict[str, float | int] = {
+    "wall_height": 3.0,
+    "column_height": 3.0,
+    "obstacle_height": 1.2,
+    "z_offset": 0.0,
+    "level_key": 1,
+}
+
 DEFAULT_KEY_STARTS: tuple[tuple[str, int], ...] = (
     ("areas", 1001),
     ("walls", 1101),
@@ -1076,7 +1086,12 @@ def build_semantic_model(
     })
     finalize_landing_ledger(landing_ledger, slab_candidates, areas, obstacles, levels)
     from railing_diagnostics import railing_interference
-    railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id)
+    railing_error = None
+    try:
+        railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id)
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not stop the pedestrian model, but must not vanish either
+        railing_review, railing_error = [], f"{type(exc).__name__}: {exc}"
+        warnings.append(f"วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ ({railing_error}) · ตรวจราวบนแปลนด้วยตนเอง")
     for entry in landing_ledger:
         if entry["outcome"] == "unresolved":
             diag("landing_unresolved", [entry["source_global_id"] or str(entry["source_entity_id"])],
@@ -1086,6 +1101,9 @@ def build_semantic_model(
     from connectivity_service import analyze_connectivity, connectivity_warnings
     try:
         connectivity = analyze_connectivity({
+            # The defaults the Geometry Engine will apply to records without their own
+            # height/offset (the diagnostic must not assume different ones).
+            "defaults": MODEL_DEFAULTS,
             "levels": levels + [lv for lv in landing_levels],
             "areas": areas, "walls": walls, "columns": columns, "obstacles": obstacles,
             "vertical_connections": vertical_connections,
@@ -1154,13 +1172,7 @@ def build_semantic_model(
             "source": "IFC",
             "source_file": path.name,
         },
-        "defaults": {
-            "wall_height": 3.0,
-            "column_height": 3.0,
-            "obstacle_height": 1.2,
-            "z_offset": 0.0,
-            "level_key": 1,
-        },
+        "defaults": dict(MODEL_DEFAULTS),
         "transform": {
             "scale": 1.0,
             "rotation_deg": 0.0,
@@ -1190,6 +1202,7 @@ def build_semantic_model(
             "diagnostics": diagnostics,
             "landing_ledger": landing_ledger,
             "railing_interference": railing_review,
+            "railing_interference_error": railing_error,
             "verification": {"geometry_valid": None,
                              "landing_geometry_valid": all(e["outcome"] != "unresolved" for e in landing_ledger),
                              "connectivity_valid": not connectivity.get("error") and "zones" in connectivity

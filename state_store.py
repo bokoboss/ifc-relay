@@ -6,6 +6,8 @@ import os
 import threading
 import time
 import uuid
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -20,20 +22,136 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verified_upload_path(upload: dict[str, Any], runtime: Path) -> Path | None:
-    if not upload.get("sha256") or not upload.get("path"):
+# ---------------------------------------------------------------------------
+# IFC verification (kept apart from reading the project state)
+#
+# Reading the state must be cheap: it happens on every request and under the
+# state lock. Proving that a file really is the IFC the engineer selected needs
+# a full-file hash. Two levels therefore exist:
+#
+#   cached  - used by ``ProjectStateStore.read`` to bind a state to a file. A
+#             positive result is remembered together with the file's metadata
+#             signature and is dropped as soon as that signature differs, so a
+#             replaced or edited file is always hashed again. Metadata can only
+#             *skip* a re-hash of an unchanged file; it never proves content.
+#   proof   - used before a job consumes the bytes (audit, geometry, semantic,
+#             stairs, revision compare). Always hashes the whole file, never
+#             trusts the cache, and returns an ``UploadProof`` that the caller
+#             re-checks after the job (``still_valid``) so a file edited between
+#             verification and use cannot contribute a result.
+#
+# Both hash outside the state lock. Concurrent verifications of one file share a
+# per-file lock so the file is read once, not once per waiting request.
+# ---------------------------------------------------------------------------
+
+FileSignature = tuple[int, int, int, int, int]
+_VERIFIED_MAX = 16
+_verified: "OrderedDict[tuple[str, str], FileSignature]" = OrderedDict()
+_verified_guard = threading.Lock()
+_file_locks: dict[str, threading.Lock] = {}
+
+
+def file_signature(path: Path) -> FileSignature:
+    """Metadata that changes whenever a file is rewritten or replaced."""
+    stat = path.stat()
+    return (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino, stat.st_dev)
+
+
+def file_signature_or_none(path: Path) -> FileSignature | None:
+    try:
+        return file_signature(path)
+    except OSError:
         return None
+
+
+@dataclass(frozen=True)
+class UploadProof:
+    """A full-content verification of one file at one moment."""
+    path: Path
+    sha256: str
+    signature: FileSignature
+
+    def still_valid(self) -> bool:
+        try:
+            return file_signature(self.path) == self.signature
+        except OSError:
+            return False
+
+
+def _verification_key(path: Path, sha256: str) -> tuple[str, str]:
+    return os.path.normcase(os.path.abspath(path)), sha256
+
+
+def clear_verification_cache() -> None:
+    with _verified_guard:
+        _verified.clear()
+
+
+def verify_file(path: Path, sha256: str, *, proof: bool = False) -> UploadProof | None:
+    """The file's proof when its content hashes to ``sha256``, otherwise ``None``.
+
+    ``proof=False`` may reuse an earlier verification of this exact file while its
+    metadata signature is unchanged. ``proof=True`` always re-reads the content.
+    A file that changes while it is being hashed proves nothing.
+    """
+    key = _verification_key(path, sha256)
+    try:
+        signature = file_signature(path)
+    except OSError:
+        return None
+    if not proof:
+        with _verified_guard:
+            if _verified.get(key) == signature:
+                _verified.move_to_end(key)
+                return UploadProof(path, sha256, signature)
+    with _verified_guard:
+        lock = _file_locks.setdefault(key[0], threading.Lock())
+    with lock:
+        if not proof:       # another request may have verified it while this one waited
+            current = file_signature_or_none(path)
+            with _verified_guard:
+                if current is not None and _verified.get(key) == current:
+                    _verified.move_to_end(key)
+                    return UploadProof(path, sha256, current)
+        try:
+            before = file_signature(path)
+            digest = file_sha256(path)
+            after = file_signature(path)
+        except OSError:
+            return None
+        with _verified_guard:
+            if before != after or digest != sha256:
+                _verified.pop(key, None)
+                return None
+            _verified[key] = after
+            _verified.move_to_end(key)
+            while len(_verified) > _VERIFIED_MAX:
+                _verified.popitem(last=False)
+    return UploadProof(path, sha256, after)
+
+
+def _upload_candidates(upload: dict[str, Any], runtime: Path) -> list[Path]:
     original = Path(upload["path"])
     candidates = [original]
     if original.parent.name == "uploads":
         candidates.insert(0, runtime / "uploads" / original.name)
-    for candidate in dict.fromkeys(candidates):
-        try:
-            if candidate.is_file() and file_sha256(candidate) == upload["sha256"]:
-                return candidate
-        except OSError:
-            continue
+    return list(dict.fromkeys(candidates))
+
+
+def prove_upload(upload: dict[str, Any], runtime: Path, *, proof: bool = False) -> UploadProof | None:
+    if not upload.get("sha256") or not upload.get("path"):
+        return None
+    for candidate in _upload_candidates(upload, runtime):
+        if candidate.is_file():
+            result = verify_file(candidate, upload["sha256"], proof=proof)
+            if result is not None:
+                return result
     return None
+
+
+def verified_upload_path(upload: dict[str, Any], runtime: Path, *, proof: bool = False) -> Path | None:
+    result = prove_upload(upload, runtime, proof=proof)
+    return result.path if result else None
 
 
 def _recover_paths(state: dict[str, Any], runtime: Path) -> None:
@@ -95,17 +213,20 @@ class ProjectStateStore:
                 }
 
             state = json.loads(self.path.read_text(encoding="utf-8"))
-            _recover_paths(state, self.path.parent)
-            semantic = state.get("semantic")
-            if semantic and semantic.get("converter_version") != SEMANTIC_CONVERTER_VERSION:
-                semantic["stale"] = True
-            build = state.get("build") or {}
-            if build.get("status") in ("validated", "success"):
-                generation = (semantic or {}).get("path")
-                if (not generation or semantic.get("stale") or build.get("semantic_path") != generation
-                        or not Path(generation).is_file()):
-                    state["build"] = {"status": "historical", "previous": build}
-            return state
+
+        # Binding the state to its IFC may hash the file (first read, or after the
+        # file changed). That never happens while the state file is being read.
+        _recover_paths(state, self.path.parent)
+        semantic = state.get("semantic")
+        if semantic and semantic.get("converter_version") != SEMANTIC_CONVERTER_VERSION:
+            semantic["stale"] = True
+        build = state.get("build") or {}
+        if build.get("status") in ("validated", "success"):
+            generation = (semantic or {}).get("path")
+            if (not generation or semantic.get("stale") or build.get("semantic_path") != generation
+                    or not Path(generation).is_file()):
+                state["build"] = {"status": "historical", "previous": build}
+        return state
 
     def write(self, state: dict[str, Any]) -> None:
         with self.lock:

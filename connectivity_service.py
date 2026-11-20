@@ -69,16 +69,29 @@ def _ends(vc: dict[str, Any]) -> tuple[Any, Any]:
     return c, c
 
 
+def _number(rec: dict[str, Any], defaults: dict[str, Any], key: str, default_key: str, fallback: float) -> float:
+    """A record's numeric field, as the Geometry Engine reads it.
+
+    Absent or null means "not specified": the model default applies, then the
+    engine's own fallback. An explicit 0 is a real value and is kept (``x or
+    default`` would discard it). A value that is not a number still raises: that is
+    bad input, not an unspecified field."""
+    for value in (rec.get(key), defaults.get(default_key)):
+        if value is not None:
+            return float(value)
+    return float(fallback)
+
+
 def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
     levels = {int(l["key"]): l for l in model.get("levels", [])}
     blockers: dict[int, list[Any]] = {}
-    defaults = model.get("defaults", {})
+    defaults = model.get("defaults") or {}
     for key, height_key, fallback in (("walls", "wall_height", 3.), ("columns", "column_height", 3.),
                                       ("obstacles", "obstacle_height", 1.)):
         for rec in model.get(key, []):
             if rec.get("type") != "walkable_void_mask":
-                base = float(rec.get("z_offset", defaults.get("z_offset", 0.)))
-                height = float(rec.get("height", defaults.get(height_key, fallback)))
+                base = _number(rec, defaults, "z_offset", "z_offset", 0.)
+                height = _number(rec, defaults, "height", height_key, fallback)
                 if base >= HEADROOM_CLEAR or base + height <= 0:
                     continue
             geom = _footprint(rec)
