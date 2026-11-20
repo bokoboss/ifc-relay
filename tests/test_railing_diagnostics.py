@@ -76,3 +76,21 @@ def test_contact_and_excess_extrusion_can_coexist_on_the_same_landing():
     assert row["reason"] == "source_face_at_reference_plane"
     # Existing 5 mm vertical tolerance gives a 10 mm wide band at 1:1 slope.
     assert row["extrusion_plane_area_outside_source_z_bracket_m2"] == pytest.approx(1.99)
+
+
+def test_disconnected_source_component_can_touch_outside_exported_footprint():
+    levels = [{"key": 1, "z": 0}, {"key": 901, "z": 1.5}]
+    landing = {"key": 11, "generated_level": True, "landing_support": True, "level_key": 901,
+               "polygon": polygon(4, 0, 5, 1)}
+    rail = {"type": "IfcRailing", "ifc_entity_id": 1, "ifc_global_id": "rail", "key": 31,
+            "level_key": 1, "height": 2, "z_offset": 0, "polygon": polygon(0, 0, 2, 2)}
+    mesh = {"vertices": [0,0,0, 2,0,0, 0,2,0, 4,0,1.5, 5,0,1.5, 4,1,1.5],
+            "indices": [0,1,2, 3,4,5]}
+    before = deepcopy((rail, mesh))
+    gap = {**landing, "key": 12, "polygon": polygon(2.5, 0, 3, 1)}
+    [row] = railing_interference(levels, [landing, gap], [], [rail], {1: mesh})
+    assert row["target_key"] == 11 and row["reason"] == "source_face_at_reference_plane"
+    assert row["source_face_at_plane_outside_exported_footprint"]
+    assert row["xy_overlap_m2"] == 0 and not row["extrusions"][0]["at_reference_plane"]
+    assert row["local_source_world_z"] == [1.5, 1.5]
+    assert (rail, mesh) == before

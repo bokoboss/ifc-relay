@@ -336,6 +336,7 @@ def match_supported_level(z: float, edge: list[list[float]], levels: list[dict[s
             _, _, surface, status, reason, contact = best
             return int(surface["level_key"]), 0.0, {
                 "status": status, "reason": reason, "source_global_id": surface.get("global_id"),
+                "level_key": int(surface["level_key"]),
                 "source_z": round(z, 6), "surface_z": round(float(surface["z"]), 6),
                 "delta_z": round(float(surface["z"]) - z, 6), "contact_length_m": round(contact, 6),
                 "same_stair": bool(parent_guid) and parent_guid == surface.get("parent_guid"),

@@ -233,7 +233,7 @@ def _b1_seed(client, tmp_path, edits, *, use_explicit_snapshot=False):
     state["manual_edits"] = records
     state["semantic"] = {"status": "ready", "stale": False, "path": str(path),
                          "converter_version": app_module.SEMANTIC_CONVERTER_VERSION}
-    state["build"] = {"status": "validated"}
+    state["build"] = {"status": "validated", "semantic_path": str(path)}
     app_module.store.write(state)
 
 

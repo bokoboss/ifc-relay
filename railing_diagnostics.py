@@ -6,7 +6,8 @@ individual stair treads, and the collision rules in Viswalk.
 """
 from collections import defaultdict
 
-from shapely import get_coordinates
+import numpy as np
+from shapely import convex_hull, covers, get_coordinates, multipoints, prepare
 from shapely.geometry import MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -24,10 +25,10 @@ def _components(shape):
             yield shape
 
 
-def _clipped_vertices(vertices, region):
+def _clipped_vertices(vertices, hull, region):
     """Extrema of an affine triangle over each connected part of its XY clip."""
-    hull = MultiPoint([(x, y) for x, y, z in vertices]).convex_hull
-    if not hull.intersects(region):
+    if region.covers(hull):
+        yield vertices
         return
     (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = vertices
     dx1, dy1, dx2, dy2 = x1-x0, y1-y0, x2-x0, y2-y0
@@ -102,20 +103,30 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
         if voids.get(target.get("level_key")):
             region = region.difference(unary_union(voids[target["level_key"]]))
         regions.append(region)
+        prepare(region)
     tree = STRtree(regions)
     rows = []
     for entity_id, parts in rails.items():
         mesh = meshes[entity_id]
         coords = mesh["vertices"]
-        points = list(zip(coords[::3], coords[1::3], coords[2::3]))
-        indices = mesh["indices"]
-        faces = [[points[i] for i in indices[n:n+3]] for n in range(0, len(indices), 3)]
+        vertices = np.asarray(coords).reshape(-1, 3)
+        triangles = vertices[np.asarray(mesh["indices"], dtype=int).reshape(-1, 3)]
+        projections = convex_hull(multipoints(triangles[:, :, :2]))
+        face_tree = STRtree(projections)
+        faces = triangles.tolist()
+        world_z = [min(coords[2::3]), max(coords[2::3])]
         # Storey copies share the source footprint and differ in level/Z extent.
         footprint = Polygon(parts[0]["polygon"])
-        for index in sorted(tree.query(footprint, predicate="intersects")):
+        prepare(footprint)
+        inside_footprint = covers(footprint, projections)
+        bounds = box(vertices[:, 0].min(), vertices[:, 1].min(), vertices[:, 0].max(), vertices[:, 1].max())
+        search_extent = bounds.union(footprint.envelope).envelope
+        for index in sorted(tree.query(search_extent, predicate="intersects")):
             target = targets[index]
-            region = regions[index].intersection(footprint)
-            if region.area == 0:
+            region = regions[index]
+            exported = region.intersection(footprint)
+            face_ids = face_tree.query(region, predicate="intersects")
+            if exported.area == 0 and len(face_ids) == 0:
                 continue
             x0, y0, z0, sx, sy = _surface_plane(target, heights)
 
@@ -131,17 +142,18 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                 top = base + part["height"]
                 strip = _clip_positive(corners, lambda x, y: surface_z(x, y) - base + tol)
                 strip = _clip_positive(strip, lambda x, y: top - surface_z(x, y) + tol)
-                contact = _projection(strip).intersection(region)
+                contact = _projection(strip).intersection(exported)
                 extrusion_contacts.append(contact)
                 extrusions.append({"key": part["key"], "level_key": part["level_key"],
                                    "world_z": [base, top], "at_reference_plane": not contact.is_empty})
             source_z = []
             distances = []
             above, below = [], []
-            at_plane = in_band = False
-            for face in faces:
+            at_plane = in_band = outside_footprint = False
+            for face_id in face_ids:
+                face, hull = faces[face_id], projections[face_id]
                 intersects = False
-                for clipped in _clipped_vertices(face, region):
+                for clipped in _clipped_vertices(face, hull, region):
                     intersects = True
                     source_z.extend(z for x, y, z in clipped)
                     clearance = [z - surface_z(x, y) for x, y, z in clipped]
@@ -150,8 +162,21 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                     at_plane |= lo <= tol and hi >= -tol
                     in_band |= lo < HEADROOM_CLEAR and hi >= 0
                 if intersects:
-                    above.append(_projection(_clip_positive(face, lambda x,y,z: z - surface_z(x,y) + tol)))
-                    below.append(_projection(_clip_positive(face, lambda x,y,z: surface_z(x,y) - z + tol)))
+                    clearance = [z - surface_z(x, y) for x, y, z in face]
+                    lo, hi = min(clearance), max(clearance)
+                    if lo >= -tol:
+                        above.append(hull)
+                    elif hi >= -tol:
+                        above.append(_projection(_clip_positive(face, lambda x,y,z: z - surface_z(x,y) + tol)))
+                    if hi <= tol:
+                        below.append(hull)
+                    elif lo <= tol:
+                        below.append(_projection(_clip_positive(face, lambda x,y,z: surface_z(x,y) - z + tol)))
+                    if not outside_footprint and not inside_footprint[face_id] and lo <= tol and hi >= -tol:
+                        band = _clip_positive(face, lambda x,y,z: z - surface_z(x,y) + tol)
+                        band = _clip_positive(band, lambda x,y,z: surface_z(x,y) - z + tol)
+                        local_contact = _projection(band).intersection(region)
+                        outside_footprint = not local_contact.difference(footprint).is_empty
             # Even a closed solid with no face ON the plane can enclose it.
             # Local Z bracketing bounds all possible occupied XY positions.
             # Projected vertical faces are lines and points. They contribute
@@ -177,9 +202,10 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                          "target_source_global_ids": target.get("ifc_source_global_ids") or [target.get("ifc_global_id")],
                          "target_levels": [target["start_level"], target["end_level"]] if "start_level" in target
                                           else [target["level_key"]],
-                         "xy_overlap_m2": region.area, "extrusions": extrusions,
+                         "xy_overlap_m2": exported.area, "extrusions": extrusions,
+                         "source_face_at_plane_outside_exported_footprint": outside_footprint,
                          "extrusion_plane_area_outside_source_z_bracket_m2": unsupported_area if source_z else None,
-                         "source_world_z": [min(coords[2::3]), max(coords[2::3])],
+                         "source_world_z": world_z,
                          "local_source_world_z": [min(source_z), max(source_z)] if source_z else None,
                          "source_minus_plane_m": [min(distances), max(distances)] if distances else None,
                          "source_face_in_walking_band": in_band if source_z else None,

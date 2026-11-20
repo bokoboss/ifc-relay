@@ -60,6 +60,24 @@ def test_height_only_far_landing_is_not_an_exact_endpoint_match(tmp_path):
     assert any(d["code"] == "stair_endpoint_unresolved" for d in sem["ifc_semantic"]["diagnostics"])
 
 
+def test_referencing_another_storey_preserves_the_physical_support_identity(tmp_path):
+    from connectivity_service import analyze_connectivity
+
+    b = Building([0, 3])
+    floor = [(-2,-2), (7,-2), (7,5), (-2,5)]
+    for storey, z in zip(b.storeys, [0, 3]):
+        b.slab(floor, z, storey)
+    stair = b.stair(b.storeys[0])
+    b.flight(0, 4, 0, 2, -1, 0, parent=stair)
+    sem = semantic_for(b.write(tmp_path / "offset.ifc"), {stair.GlobalId: "include"})
+    [vc] = sem["vertical_connections"]
+    assert vc["end_level"] == 2 and vc["end_z_offset"] == -3
+    assert vc["endpoint_support"]["end"]["level_key"] == 1
+    assert analyze_connectivity(sem)["stairs_not_linked"][0]["top_connected"]
+    sem["areas"] = [area for area in sem["areas"] if area["level_key"] == 2]
+    assert not analyze_connectivity(sem)["stairs_not_linked"][0]["top_connected"]
+
+
 @pytest.mark.parametrize("has_riser", [True, False])
 def test_one_riser_requires_attribute_and_local_support(tmp_path, has_riser):
     b = Building([0, 4])

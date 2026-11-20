@@ -65,3 +65,62 @@ def test_previous_converter_at_existing_path_is_stale(moved):
     old["semantic"].update(path=str(draft), converter_version="previous")
     state_file.write_text(json.dumps(old))
     assert ProjectStateStore(state_file).read()["semantic"]["stale"]
+
+
+def test_existing_wrong_original_is_not_bound_to_relocated_state(moved, monkeypatch):
+    import app
+
+    state_file, old, source, _ = moved
+    wrong = Path(old["upload"]["path"])
+    wrong.parent.mkdir(parents=True)
+    wrong.write_bytes(b"a different IFC revision")
+    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    assert app.current_upload_or_404() == source
+    assert app.store.read()["manual_edits"] == old["manual_edits"]
+    source.unlink()
+    with TestClient(app.app) as client:
+        response = client.post("/api/analyze")
+        assert response.status_code == 409 and "SHA-256" in response.json()["detail"]
+        assert client.get("/api/project").json()["recovery_error"]
+
+
+def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
+    import app
+
+    state_file, old, source, draft = moved
+    artifact = state_file.parent / "previous.inpx"
+    artifact.write_bytes(b"previous generation")
+    old["upload"]["path"] = str(source)
+    old["semantic"].update(path=str(draft), converter_version="previous")
+    old["build"] = {"status": "success", "validation": {"build_allowed": True},
+                    "result": {"output_path": str(artifact)}}
+    state_file.write_text(json.dumps(old))
+    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    with TestClient(app.app) as client:
+        assert client.get("/api/build/latest/download").status_code != 200
+        assert not client.get("/api/build-readiness").json()["validation_done"]
+        restored = client.get("/api/project").json()
+        assert restored["build"]["status"] == "historical"
+        assert "validation" not in restored["build"]
+    assert artifact.read_bytes() == b"previous generation"
+
+
+def test_current_converter_cannot_restore_another_generations_result(moved, monkeypatch):
+    import app
+    import sys
+    from types import ModuleType
+
+    state_file, old, source, draft = moved
+    old["upload"]["path"] = str(source)
+    old["semantic"].update(path=str(draft), converter_version=app.SEMANTIC_CONVERTER_VERSION)
+    old["build"] = {"status": "success", "semantic_path": str(draft.with_name("older.json")),
+                    "result": {"output_path": str(draft), "manifest_path": str(draft)}}
+    state_file.write_text(json.dumps(old))
+    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    # Save eligibility uses the real bridge + ASGI routes, before opening a native dialog.
+    monkeypatch.setitem(sys.modules, "webview", ModuleType("webview"))
+    from desktop import DesktopBridge
+    bridge = DesktopBridge()
+    for output in ("/api/build/latest/download", "manifest", "checklist"):
+        assert bridge.save_output(output)["status"] == 404
+    assert not app.build_readiness()["validation_done"]

@@ -72,12 +72,14 @@ def _ends(vc: dict[str, Any]) -> tuple[Any, Any]:
 def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
     levels = {int(l["key"]): l for l in model.get("levels", [])}
     blockers: dict[int, list[Any]] = {}
-    for key in ("walls", "columns", "obstacles"):
+    defaults = model.get("defaults", {})
+    for key, height_key, fallback in (("walls", "wall_height", 3.), ("columns", "column_height", 3.),
+                                      ("obstacles", "obstacle_height", 1.)):
         for rec in model.get(key, []):
             if rec.get("type") != "walkable_void_mask":
-                base = float(rec.get("z_offset") or 0.0)
-                height = rec.get("height")
-                if base >= HEADROOM_CLEAR or (height is not None and base + float(height) <= 0):
+                base = float(rec.get("z_offset", defaults.get("z_offset", 0.)))
+                height = float(rec.get("height", defaults.get(height_key, fallback)))
+                if base >= HEADROOM_CLEAR or base + height <= 0:
                     continue
             geom = _footprint(rec)
             if geom is not None and not geom.is_empty:
@@ -88,7 +90,8 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         for end, geom in zip(("start", "end"), _ends(vc)):
             support = vc.get("endpoint_support", {}).get(end, {})
             if support.get("status") != "unresolved":
-                endpoint_probes.setdefault(int(vc[f"{end}_level"]), []).append(geom)
+                support_key = int(support.get("level_key", vc[f"{end}_level"]))
+                endpoint_probes.setdefault(support_key, []).append(geom)
     landing_floors: dict[int, Any] = {}
     for a in model.get("areas", []):
         if a.get("landing_support"):
@@ -136,15 +139,20 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         for end, geom in (("start", bottom), ("end", top)):
             key = int(vc[f"{end}_level"])
             support = vc.get("endpoint_support", {}).get(end, {})
-            level_z = float(levels.get(key, {}).get("z", 0))
-            z = level_z + float(vc.get(f"{end}_z_offset") or 0)
+            support_key = int(support.get("level_key", key))
             if support.get("status") == "unresolved":
                 hit, reason = [], support.get("reason", "unsupported_endpoint")
-            elif abs(z - float(support.get("surface_z", level_z))) > .005:
-                hit, reason = [], "endpoint_z_mismatch"
+            elif key not in levels or support_key not in levels:
+                hit, reason = [], "unknown_endpoint_level"
             else:
-                hit = touching(key, geom)
-                reason = "connected" if hit else "no_free_walking_space"
+                z = float(levels[key]["z"]) + float(vc.get(f"{end}_z_offset") or 0)
+                node_z = float(levels[support_key]["z"])
+                surface_z = float(support.get("surface_z", node_z))
+                if max(z, node_z, surface_z) - min(z, node_z, surface_z) > .005:
+                    hit, reason = [], "endpoint_z_mismatch"
+                else:
+                    hit = touching(support_key, geom)
+                    reason = "connected" if hit else "no_free_walking_space"
             hits.append(hit)
             reasons[end] = reason
         a, b = hits

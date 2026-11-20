@@ -7,42 +7,50 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from functools import lru_cache
 from typing import Any
 
 from version import PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION
 
 
-@lru_cache(maxsize=8)
-def _file_digest(path: Path, size: int, mtime_ns: int, ctime_ns: int) -> str:
-    # The stat values invalidate the cache if the candidate is replaced.
+def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
     return digest.hexdigest()
 
 
-def _recover_paths(state: dict[str, Any], runtime: Path) -> None:
-    upload = state.get("upload") or {}
-    if not upload.get("path"):
-        return
+def verified_upload_path(upload: dict[str, Any], runtime: Path) -> Path | None:
+    if not upload.get("sha256") or not upload.get("path"):
+        return None
     original = Path(upload["path"])
-    if original.is_file() or original.parent.name != "uploads":
+    candidates = [original]
+    if original.parent.name == "uploads":
+        candidates.insert(0, runtime / "uploads" / original.name)
+    for candidate in dict.fromkeys(candidates):
+        try:
+            if candidate.is_file() and file_sha256(candidate) == upload["sha256"]:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _recover_paths(state: dict[str, Any], runtime: Path) -> None:
+    state.pop("recovery_error", None)
+    upload = state.get("upload") or {}
+    if not upload:
+        return
+    target = verified_upload_path(upload, runtime)
+    if target is not None and target == Path(upload["path"]):
         return
     semantic = state.get("semantic")
     if semantic:
         semantic["stale"] = True
-    # Only the corresponding managed upload may carry these engineering decisions.
-    target = runtime / "uploads" / original.name
-    try:
-        if not upload.get("sha256") or not target.is_file():
-            return
-        stat = target.stat()
-        if _file_digest(target, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != upload["sha256"]:
-            return
-    except OSError:
+    if target is None:
+        state["recovery_error"] = "ไม่พบไฟล์ IFC ที่ยืนยัน SHA-256 ได้ · กรุณาเลือกไฟล์ IFC ใหม่"
         return
+    original = Path(upload["path"])
     upload["path"] = str(target)
     analysis = state.get("analysis") or {}
     if analysis.get("source_file") and Path(analysis["source_file"]) == original:
@@ -91,6 +99,12 @@ class ProjectStateStore:
             semantic = state.get("semantic")
             if semantic and semantic.get("converter_version") != SEMANTIC_CONVERTER_VERSION:
                 semantic["stale"] = True
+            build = state.get("build") or {}
+            if build.get("status") in ("validated", "success"):
+                generation = (semantic or {}).get("path")
+                if (not generation or semantic.get("stale") or build.get("semantic_path") != generation
+                        or not Path(generation).is_file()):
+                    state["build"] = {"status": "historical", "previous": build}
             return state
 
     def write(self, state: dict[str, Any]) -> None:
