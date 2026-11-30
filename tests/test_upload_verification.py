@@ -77,18 +77,33 @@ def test_changed_file_is_hashed_again_and_a_wrong_revision_is_rejected(project, 
     assert "recovery_error" not in store.read() and len(hash_calls) == 3
 
 
-def test_same_size_edit_with_restored_timestamps_is_caught_by_proof_not_by_metadata(project, hash_calls):
+def test_same_size_edit_with_restored_timestamps_is_caught_by_proof_not_by_metadata(
+    project, hash_calls, monkeypatch
+):
     store, source = project
-    store.read()
-    _replace_keeping_metadata(source, b"synthetic ifc content #9")      # same length as SOURCE
-    assert len(b"synthetic ifc content #9") == len(SOURCE)
-    # Display/restore reads may rely on metadata for an unchanged-looking file ...
+    real_signature = state_store.file_signature
+    original_signature = real_signature(source)
+
+    def unchanged_source_signature(path):
+        return original_signature if path == source else real_signature(path)
+
+    monkeypatch.setattr(state_store, "file_signature", unchanged_source_signature)
     assert "recovery_error" not in store.read()
-    # ... but work that consumes the bytes must prove their content.
-    upload = store.read()["upload"]
-    assert prove_upload(upload, store.path.parent, proof=False) is not None   # documents the cache limit
+    assert len(hash_calls) == 1
+
+    modified = b"synthetic ifc content #9"
+    assert len(modified) == len(SOURCE)
+    source.write_bytes(modified)
+    cached_state = store.read()
+    assert "recovery_error" not in cached_state
+    upload = cached_state["upload"]
+    assert prove_upload(upload, store.path.parent, proof=False) is not None
+    assert len(hash_calls) == 1
+
     assert prove_upload(upload, store.path.parent, proof=True) is None
-    assert "recovery_error" in store.read()          # the failed proof evicted the stale verification
+    assert len(hash_calls) == 2
+    assert "recovery_error" in store.read()
+    assert len(hash_calls) == 3  # The failed proof evicted the cached verification.
 
 
 def test_wrong_file_is_never_bound_even_when_it_has_the_right_name(project):
