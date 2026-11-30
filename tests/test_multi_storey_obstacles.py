@@ -23,7 +23,7 @@ def test_full_height_wall_and_column_are_copied_to_each_storey(tmp_path):
     wall = add_wall(b, 1.0, 5.0, 12.0, l1, height=3 * H)          # 11.4 m core wall
     gap = add_opening(b, wall, 4.0, 5.0, 5.0, 0.0, 2.1)             # opened gap on L1 only
     b.box("IfcColumn", 15, 2, 15.4, 2.4, 0.0, 3 * H, l1)            # 3-storey column
-    add_wall(b, 1.0, 8.0, 6.0, l2, height=3.0)                      # ordinary wall: no copies
+    b.box("IfcWall", 1.0, 7.9, 7.0, 8.1, H, H + 3.0, l2)         # ordinary wall: no copies
     sem = semantic_for(b.write(tmp_path / "tall.ifc"), {gap.GlobalId: "include"})
 
     core = [w for w in sem["walls"] if w["logical_wall_global_id"] == wall.GlobalId]

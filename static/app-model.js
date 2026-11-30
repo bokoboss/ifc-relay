@@ -354,7 +354,10 @@ function renderOffLevelSlabs(slabs) {
     input.checked = slab.decision === 'include';
     input.disabled = !slab.global_id;
     const text = document.createElement('span');
-    text.textContent = `${slab.name} · ชั้น ${slab.level_key} · ${Number(slab.offset_m) > 0 ? '+' : ''}${Number(slab.offset_m).toFixed(2)} ม. จากพื้นชั้น · ${Number(slab.area_m2).toFixed(1)} ตร.ม.`;
+    const location = slab.level_key == null
+      ? `ระดับพื้น ${Number(slab.top_z).toFixed(2)} ม.`
+      : `ชั้น ${slab.level_key} · ${slab.offset_m > 0 ? '+' : ''}${Number(slab.offset_m).toFixed(2)} ม. จากพื้นชั้น`;
+    text.textContent = `${slab.name} · ${location} · ${Number(slab.area_m2).toFixed(1)} ตร.ม.`;
     const tag = document.createElement('span');
     tag.className = `tag ${slab.decision === 'include' ? 'include' : 'review'}`;
     tag.textContent = slab.decision === 'include' ? 'ใช้เป็นพื้นเดิน' : 'รอตรวจ';

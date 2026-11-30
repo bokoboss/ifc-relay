@@ -178,7 +178,9 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
     if doors:
         items.append(_item("doors_not_converted", "check", doors, "ประตูที่แปลงเป็นช่องเปิดไม่ได้",
                            "ประตูไม่ผูกกับช่องเปิด/ผนังใน IFC · ผนังตรงนั้นยังปิดอยู่ · ใช้ \"เปิดทางผ่าน\" ในแปลน 2D ได้"))
-    unmeshed = [i for d in (diagnostics or []) if d.get("code") == "mesh_failed" for i in d.get("ids", [])]
+    unmeshed = list(dict.fromkeys(i for d in (diagnostics or [])
+                                 if d.get("code") in {"mesh_failed", "floor_profile_recovery_failed"}
+                                 for i in d.get("ids", [])))
     if unmeshed:
         items.append(_item("mesh_failed", "check", unmeshed, "ชิ้นส่วนที่สร้างรูปทรงไม่ได้",
                            "IfcOpenShell อ่านรูปทรงชิ้นเหล่านี้ไม่ได้ · ไม่อยู่ในโมเดลคนเดิน · ตรวจใน BIM viewer แล้วเพิ่มใน Viswalk ถ้าจำเป็น"))

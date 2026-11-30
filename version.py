@@ -12,7 +12,7 @@ PROJECT_STATE_VERSION = "0.6"
 GEOMETRY_PAYLOAD_VERSION = "0.6"
 SEMANTIC_SCHEMA_VERSION = "0.6.1"
 # Bump when converter output changes, even if the JSON schema stays compatible.
-SEMANTIC_CONVERTER_VERSION = "a2.3"
+SEMANTIC_CONVERTER_VERSION = "a4.1"
 ENGINE_CONTRACT = "Geometry Engine v0.3 (engine/05_geometry_engine_v03.py)"
 SUPPORTED_VISSIM = "PTV Vissim 2025 SP15 and 2026 (both tested; picks the newest installed via COM)"
 

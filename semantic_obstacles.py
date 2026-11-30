@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from typing import Any, Callable
 
+from shapely.geometry import Polygon
+
 from ifc_service import entity_name, global_id, is_a, recommendation
 from semantic_geometry import EPS, largest_polygon, mesh_bounds, mesh_footprint, polygon_points
 from semantic_walls import axis_from_footprint
@@ -54,8 +56,9 @@ def merge_stacked_panels(obstacles: list[dict[str, Any]]) -> int:
 def build_columns_and_obstacles(model: Any, *, prepend: list[dict[str, Any]],
                                 is_included: Callable[[Any], bool],
                                 mesh_by_id: dict[int, dict[str, Any]],
-                                resolve_level_key: Callable[[Any], int | None],
+                                resolve_level_key: Callable[[Any, float, Polygon], int | None],
                                 level_z_by_key: dict[int, float], levels: list[dict[str, Any]],
+                                physical_floor_keys: set[int],
                                 warnings: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Columns and obstacles, keyed from 1301 / 1401; ``prepend`` obstacles come first."""
     columns: list[dict[str, Any]] = []
@@ -99,29 +102,29 @@ def build_columns_and_obstacles(model: Any, *, prepend: list[dict[str, Any]],
             continue
         bbmin, bbmax = mesh_bounds(mesh)
         height = max(bbmax[2] - bbmin[2], 0.05)
-        level_key = resolve_level_key(element)
-        if level_key is None:
-            warnings.append(f"Included {label} is not assigned to a building storey; not exported.")
-            continue
-        z_offset = bbmin[2] - level_z_by_key[level_key]
-        if abs(z_offset) < 1e-5:
-            z_offset = 0.0
+        level_key = resolve_level_key(element, bbmin[2], footprint)
         if is_a(element, "IfcPlate") or is_a(element, "IfcMember"):
             # Curtain-wall panels belong to the storey of their curtain wall, which
             # can span many storeys: put each panel on the storey whose walking
             # zone it stands in, and drop floor decks and overhead panels.
             walking = [int(lv["key"]) for lv in sorted(levels, key=lambda lv: float(lv["z"]))
-                       if not lv.get("generated")
+                       if (not lv.get("generated") or
+                           (int(lv["key"]) == level_key and level_key in physical_floor_keys))
                        and bbmax[2] - level_z_by_key[int(lv["key"])] >= PLATE_MIN_TOP
                        and bbmin[2] - level_z_by_key[int(lv["key"])] <= PLATE_MAX_BOTTOM]
             if not walking:
                 plates_off_walking_height += 1
                 continue
             at_or_below = [k for k in walking if level_z_by_key[k] <= bbmin[2] + PLATE_MIN_TOP]
-            level_key = at_or_below[-1] if at_or_below else walking[0]
-            z_offset = bbmin[2] - level_z_by_key[level_key]
-            if abs(z_offset) < 1e-5:
-                z_offset = 0.0
+            if level_key not in physical_floor_keys or level_key not in walking:
+                level_key = at_or_below[-1] if at_or_below else walking[0]
+
+        if level_key is None:
+            warnings.append(f"Included {label} is not assigned to a building storey; not exported.")
+            continue
+        z_offset = bbmin[2] - level_z_by_key[level_key]
+        if abs(z_offset) < 1e-5:
+            z_offset = 0.0
 
         if is_a(element, "IfcColumn"):
             compactness = 0.0
