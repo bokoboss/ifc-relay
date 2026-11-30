@@ -27,7 +27,7 @@ from connectivity_service import _footprint
 # the obstacle is treated as standing where that level has no floor.
 NO_FLOOR_SHARE = 0.9
 
-POLICY_VERSION = "2026-10-28.1"
+POLICY_VERSION = "a4.3"
 
 def fingerprint(item_id: str, identities: list[str]) -> str:
     payload = json.dumps([POLICY_VERSION, item_id, sorted(identities)], ensure_ascii=False)
@@ -124,6 +124,29 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
         if flight.get("corridor_count", 0) > 1:
             return flight["stair_output_identity"]
         return flight.get("ifc_global_id") or key
+
+    overlap_rows = (validation or {}).get("export_overlaps", [])
+    physical = [row for row in overlap_rows if row["classification"].startswith("physical_overlap")
+                and row.get("walking_band", True)]
+    if physical:
+        labels = [f"{(r.get('obstacle') or {}).get('source_global_id') or r['obstacle_key']}:"
+                  f"{flight_identity(r['stair_key'])}:{r['end']}" for r in physical]
+        items.append(_item("physical_export_overlap", "check", labels, "ตรวจสิ่งกีดขวางที่ทับบันได",
+                           "ตรวจผิวต้นทางและแนวเดินจริงของปลายบันไดก่อนเริ่มจำลอง", count=len(physical)))
+    remaining_grid = [r for r in overlap_rows if r["classification"] == "serialization_boundary"]
+    if remaining_grid:
+        items.append(_item("export_boundary_contact", "check",
+                           [f"{r['obstacle_key']}:{flight_identity(r['stair_key'])}:{r['end']}" for r in remaining_grid],
+                           "ตรวจจุดสัมผัสบนกริดส่งออก", "ตรวจจุดสัมผัสหลังปัดพิกัดใน Viswalk ก่อนเริ่มจำลอง"))
+    if (validation or {}).get("readback", {}).get("passed") is False:
+        items.append(_item("readback_failed", "check", ["readback_failed"], "ตรวจไฟล์ที่เปิดกลับใน Vissim",
+                           "ค่าที่อ่านกลับยังไม่ยืนยันตรงกับรายงาน ดูรายละเอียดในผลตรวจไฟล์"))
+    reported = [r for r in (validation or {}).get("vissim_diagnostics", [])
+                if r["severity"] in {"error", "critical error", "fatal error"}
+                or r["kind"] in {"obstacle_stair_collision", "missing_walkable_ground", "accessibility"}]
+    if reported:
+        items.append(_item("viswalk_logged_issues", "check", [f"{r.get('file', '')}:{r['line']}:{r['kind']}" for r in reported],
+                           "ตรวจข้อความจาก Viswalk", "ดูข้อความต้นฉบับและแผนผังวัตถุจากผลตรวจไฟล์"))
 
     off_area = [f"{flight_identity(i.get('key', -1))}:"
                 f"{'start' if 'start' in i.get('type', '') else 'end'}"
@@ -276,6 +299,22 @@ def evaluate_gate(semantic: dict[str, Any], validation: dict[str, Any] | None,
     blocked = [i["id"] for i in items if i["policy"] == "block"]
     to_check = [i["id"] for i in items if i["policy"] == "check"]
     con = semantic.get("ifc_semantic", {}).get("connectivity")
+    geometry_valid = bool(validation.get("geometry_valid", validation.get("build_allowed"))) if validation is not None else None
+    export_ready = bool(validation.get("build_allowed")) and not blocked if validation is not None else None
+    readback_verified = (validation or {}).get("readback", {}).get("passed")
+    connectivity_valid = (not con.get("error") and not con.get("stairs_not_linked") and not con.get("isolated_zones")
+                          if isinstance(con, dict) and "zones" in con else None)
+    readiness_checks = {"stair_endpoint_review", "physical_export_overlap", "export_boundary_contact",
+                        "viswalk_logged_issues", "railing_diagnostic_failed", "landing_review",
+                        "stair_review_pending", "stairs_not_linked", "ramp_not_on_area",
+                        "missing_vertical_connection", "connectivity_failed"}
+    initialization_blockers = sorted(readiness_checks.intersection(to_check))
+    if export_ready is not True:
+        initialization_blockers.append("export_not_ready")
+    if readback_verified is not True:
+        initialization_blockers.append("readback_unverified")
+    if connectivity_valid is not True:
+        initialization_blockers.append("connectivity_unverified")
     return {
         "policy_version": POLICY_VERSION,
         "items": items,
@@ -283,10 +322,11 @@ def evaluate_gate(semantic: dict[str, Any], validation: dict[str, Any] | None,
         "to_check": to_check,
         "check_count": sum(i["count"] for i in items if i["policy"] == "check"),
         "passed": not blocked,
-        "verification": {"geometry_valid": bool(validation.get("build_allowed")) if validation is not None else None,
-                         "connectivity_valid": (not con.get("error") and not con.get("stairs_not_linked")
-                                                and not con.get("isolated_zones"))
-                                               if isinstance(con, dict) and "zones" in con else None,
+        "verification": {"geometry_valid": geometry_valid, "export_ready": export_ready,
+                         "connectivity_valid": connectivity_valid, "readback_verified": readback_verified,
+                         "initialization_ready": not initialization_blockers,
+                         "initialization_blockers": initialization_blockers,
+                         "simulation_verified": False,
                          "viswalk_verified": False},
     }
 
