@@ -471,8 +471,10 @@ def build_vertical_connections(
                 f"Vertical element {label} is not a straight flight (footprint fills {profile['straightness']:.0%} of its rectangle); verify run direction and extent in 3D review."
             )
 
-        riser = getattr(element, "RiserHeight", None)
-        riser = float(riser) * unit_scale if riser else None
+        riser = None
+        if is_a(element, "IfcStairFlight") and getattr(element, "RiserHeight", None):
+            from stair_endpoints import ordinary_attribute_riser
+            riser = ordinary_attribute_riser(element, unit_scale)
         parent_guid = global_id(parent) if parent is not None else (
             global_id(element) if any(is_a(element, t) for t in PARENT_TYPES) else None)
         start_key, start_off, start_support = match_supported_level(
@@ -497,12 +499,6 @@ def build_vertical_connections(
                 )
                 continue
             end_key, end_off = alt
-        for which, exact, z in (("bottom", start_exact, profile["z_bottom"]), ("top", end_exact, profile["z_top"])):
-            if not exact:
-                warnings.append(
-                    f"Vertical element {label}: {which} at z={z:.3f} m matches no storey or landing level with spatial support; z offset used. Verify connection in Vissim."
-                )
-
         source = parent if parent is not None else element
         conn_type = "stairway" if any(is_a(source, t) for t in STAIR_TYPES) or any(
             is_a(element, t) for t in STAIR_TYPES

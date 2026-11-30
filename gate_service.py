@@ -119,7 +119,13 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
             items.append(_item("engine_errors", "block", err_ids or ["build_not_allowed"], "Geometry Engine พบข้อผิดพลาด",
                                "Engine สร้างไฟล์จากโมเดลนี้ไม่ได้ · ดูรายการด้านล่าง", count=max(errors, 1)))
 
-    off_area = [f"{(vc_by_key.get(int(i.get('key', -1))) or {}).get('ifc_global_id') or i.get('key')}:"
+    def flight_identity(key):
+        flight = vc_by_key.get(int(key), {})
+        if flight.get("corridor_count", 0) > 1:
+            return flight["stair_output_identity"]
+        return flight.get("ifc_global_id") or key
+
+    off_area = [f"{flight_identity(i.get('key', -1))}:"
                 f"{'start' if 'start' in i.get('type', '') else 'end'}"
                 for i in issues if i.get("type") in ("vertical_connection_not_on_start_area",
                                                      "vertical_connection_not_on_end_area")]
@@ -133,7 +139,8 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
         items.append(_item("connectivity_failed", "check", [str(reason)], "ตรวจการเชื่อมต่อไม่สำเร็จ",
                            f"แอปวิเคราะห์ทางเดินไม่ได้ ({reason}) · ไม่กระทบไฟล์ · ตรวจทางเดินใน Viswalk เอง"))
         con = {}
-    loose = [f"{d.get('ifc_global_id') or d.get('key')}:{'bottom' if not d.get('bottom_connected') else 'top'}"
+    loose = [f"{d.get('stair_output_identity') or d.get('ifc_global_id') or d.get('key')}:"
+             f"{'bottom' if not d.get('bottom_connected') else 'top'}"
              for d in con.get("stairs_not_linked", [])]
     if loose:
         items.append(_item("stairs_not_linked", "check", loose, "ปลายบันไดไม่ถึงพื้นที่เดินว่าง",

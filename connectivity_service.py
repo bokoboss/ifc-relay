@@ -171,6 +171,7 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         a, b = hits
         if not a or not b:
             dangling.append({"key": vc.get("key"), "ifc_global_id": vc.get("ifc_global_id"),
+                             **({"stair_output_identity": vc["stair_output_identity"]} if vc.get("corridor_count", 0) > 1 else {}),
                              "start_level": vc["start_level"], "end_level": vc["end_level"],
                              "bottom_connected": bool(a), "top_connected": bool(b),
                              "reasons": reasons})

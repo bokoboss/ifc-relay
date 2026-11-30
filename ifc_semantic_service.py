@@ -1091,24 +1091,20 @@ def build_semantic_model(
     )
     warnings.extend(unit_warnings)
 
+    support_surfaces = [{"level_key": c["assigned_level_key"], "z": c["top_z"],
+                         "bottom_z": c["bottom_z"], "polygon": p,
+                         "global_id": c["guid"], "parent_guid": c["parent_guid"]}
+                        for c in slab_candidates if "assigned_level_key" in c
+                        for p in c["components"]]
     vertical_connections, vertical_warnings = build_vertical_connections(
         vertical_units,
         mesh_for=lambda e: mesh_by_id.get(int(e.id())),
         footprint_for=lambda m: largest_polygon(mesh_footprint(m.get("vertices", []), m.get("indices", []))),
         all_levels=match_levels,
-        support_surfaces=[{"level_key": c["assigned_level_key"], "z": c["top_z"],
-                           "bottom_z": c["bottom_z"], "polygon": p,
-                           "global_id": c["guid"], "parent_guid": c["parent_guid"]}
-                          for c in slab_candidates if "assigned_level_key" in c
-                          for p in c["components"]],
+        support_surfaces=support_surfaces,
         unit_scale=unit_scale,
     )
     warnings.extend(vertical_warnings)
-    for vc in vertical_connections:
-        for end, support in vc["endpoint_support"].items():
-            if support["status"] == "unresolved":
-                diag("stair_endpoint_unresolved", [vc["ifc_global_id"]], end=end,
-                     reason=support["reason"], source_z=support["source_z"])
 
     for element in model.by_type("IfcTransportElement"):
         if _included(element):
@@ -1153,6 +1149,12 @@ def build_semantic_model(
         )
 
     trim_ramp_end_overlaps(vertical_connections, areas, obstacles)
+    from stair_treatments import refine_stairs, stair_source_mapping
+    vertical_connections, obstacles = refine_stairs(
+        {"defaults": MODEL_DEFAULTS, "levels": levels, "areas": areas, "walls": walls, "columns": columns,
+         "obstacles": obstacles, "vertical_connections": vertical_connections},
+        model, mesh_by_id, support_surfaces, unit_scale,
+    )
 
     key_ranges = assign_key_ranges({
         "areas": areas,
@@ -1161,6 +1163,20 @@ def build_semantic_model(
         "obstacles": obstacles,
         "vertical_connections": vertical_connections,
     })
+    stair_mapping = stair_source_mapping(vertical_connections)
+    for flight in vertical_connections:
+        if flight.get("corridor_index", 1) != 1:
+            continue
+        for end, support in flight["endpoint_support"].items():
+            if support["status"] == "unresolved":
+                reason = support.get("tread_fallback", {}).get("reason", support["reason"])
+                identity = flight["ifc_global_id"] or str(flight["ifc_entity_id"])
+                diag("stair_endpoint_unresolved", [identity], end=end, reason=reason, source_z=support["source_z"])
+                which = "bottom" if end == "start" else "top"
+                warnings.append(
+                    f"Vertical element {identity}: {which} at z={support['source_z']:.3f} m matches no storey or "
+                    f"landing level with spatial support ({reason}); z offset used. Verify connection in Vissim."
+                )
     finalize_landing_ledger(landing_ledger, slab_candidates, areas, obstacles, levels)
     from railing_diagnostics import railing_interference
     railing_error = None
@@ -1281,6 +1297,7 @@ def build_semantic_model(
             "gap_repairs": gap_repairs,
             "diagnostics": diagnostics,
             "landing_ledger": landing_ledger,
+            "stair_source_mapping": stair_mapping,
             "railing_interference": railing_review,
             "railing_interference_error": railing_error,
             "verification": {"geometry_valid": None,
