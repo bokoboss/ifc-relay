@@ -6,6 +6,7 @@ import threading
 
 import pytest
 from fastapi import HTTPException
+from version import SEMANTIC_CONVERTER_VERSION
 
 
 @pytest.fixture()
@@ -58,9 +59,11 @@ def test_concurrent_writes_never_share_a_temp_file(tmp_path):
 def test_long_job_result_is_not_written_over_a_changed_model(app_module, tmp_path):
     sem = tmp_path / "model.json"
     sem.write_text("{}", encoding="utf-8")
-    app_module.store.write({"semantic": {"path": str(sem), "stale": False}, "build": {}})
+    app_module.store.write({"semantic": {"path": str(sem), "stale": False,
+                                         "converter_version": SEMANTIC_CONVERTER_VERSION}, "build": {}})
     app_module.commit_build_status(sem, {"status": "validated"})
-    assert app_module.store.read()["build"] == {"status": "validated"}
+    validated = {"status": "validated", "semantic_path": str(sem)}
+    assert app_module.store.read()["build"] == validated
 
     # a selection change while the engine ran makes the model stale
     state = app_module.store.read()
@@ -71,7 +74,8 @@ def test_long_job_result_is_not_written_over_a_changed_model(app_module, tmp_pat
         app_module.commit_build_status(sem, {"status": "success"})
     assert exc.value.status_code == 409
     after = app_module.store.read()
-    assert after["build"] == {"status": "validated"} and after["selection"]["overrides"] == {"G1": "exclude"}
+    assert after["build"] == {"status": "historical", "previous": validated}
+    assert after["selection"]["overrides"] == {"G1": "exclude"}
 
 
 def test_only_one_vissim_build_at_a_time(app_module, monkeypatch):

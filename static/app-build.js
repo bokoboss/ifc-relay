@@ -202,6 +202,10 @@ async function restoreState() {
       setMessage('ไม่พบไฟล์ Three.js · รัน install.bat ก่อนใช้งานมุมมอง 3D');
     }
 
+    if (state.recovery_error) {
+      setMessage(state.recovery_error);
+      return;
+    }
     selectionState = state.selection || { mode: 'auto', overrides: {} };
 
     if (state.upload) {

@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from project_paths import BASE_NETWORK_FILE, engine_path
@@ -314,8 +315,8 @@ def build_vissim_model(
     try:
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         stem = _safe_stem(source_name)
-        build_dir = project_root / 'output' / 'webapp_v04' / f'{stem}_{stamp}'
-        build_dir.mkdir(parents=True, exist_ok=True)
+        build_dir = project_root / 'output' / 'webapp_v04' / f'{stem}_{stamp}_{uuid4().hex[:12]}'
+        build_dir.mkdir(parents=True, exist_ok=False)
 
         output_path = build_dir / f'{stem}_viswalk.inpx'
         report_path = build_dir / f'{stem}_geometry_engine_report.json'

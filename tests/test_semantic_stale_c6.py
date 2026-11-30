@@ -3,6 +3,7 @@ generation whose inputs change before its result is committed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def ctx(tmp_path, monkeypatch):
     state = {
         "schema_version": module.PROJECT_STATE_VERSION,
         "upload": {"path": str(source), "extension": ".ifc",
-                   "original_name": source.name},
+                   "original_name": source.name, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()},
         "analysis": {"kind": "ifc", "status": "audited"},
         "geometry": {"status": "loaded"},
         "selection": {"mode": "auto", "overrides": {}},
@@ -123,6 +124,35 @@ def test_c6_missing_semantic_file_never_reports_ready(ctx):
     readiness = client.get("/api/build-readiness").json()
     assert readiness["semantic_export_ready"] is False
     assert readiness["ifc_semantic_mapping_ready"] is False
+
+
+def test_current_build_survives_restart_but_not_regeneration_during_build(ctx, monkeypatch, tmp_path):
+    module, client = ctx
+    _install_semantic_job(module, monkeypatch, mutate_inputs=False)
+    client.post("/api/ifc/semantic").raise_for_status()
+    artifact = tmp_path / "accepted.inpx"
+    artifact.write_bytes(b"first generation")
+    semantic_path = module.current_semantic_path_not_stale()
+    module.commit_build_status(semantic_path, {"status": "success", "result": {"output_path": str(artifact)}})
+    monkeypatch.setattr(module, "store", ProjectStateStore(module.store.path))
+    assert client.get("/api/build/latest/download").content == artifact.read_bytes()
+    assert client.get("/api/build-readiness").json()["validation_done"]
+    monkeypatch.setattr(module, "build_preflight", lambda *args: [])
+    monkeypatch.setattr(module, "validate_engine_input", lambda *args: {"build_allowed": True})
+    monkeypatch.setattr(module, "_current_gate", lambda *args: {"passed": True})
+    monkeypatch.setattr(module, "write_build_manifest", lambda *args: None)
+
+    def finish_after_regeneration(*args):
+        assert args[2] == semantic_path
+        assert module.generate_ifc_semantic()["status"] == "ok"
+        return {"output_path": str(artifact)}
+
+    monkeypatch.setattr(module, "build_vissim_model", finish_after_regeneration)
+    assert client.post("/api/build-vissim").status_code == 409
+    assert module.current_semantic_path_not_stale() != semantic_path
+    assert not client.get("/api/build-readiness").json()["validation_done"]
+    assert client.get("/api/build/latest/download").status_code == 404
+    assert artifact.read_bytes() == b"first generation"
 
 
 def test_null_revision_cannot_bypass_stale_export_validate_or_build(ctx, monkeypatch):

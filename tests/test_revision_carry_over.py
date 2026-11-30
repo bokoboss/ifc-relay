@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -49,6 +51,24 @@ def test_compare_revisions_without_previous_file_checks_existence_only(tmp_path)
     assert carried == {keep: "exclude"}
     assert report["previous_file_available"] is False
     assert report["decisions"]["changed"] == 0
+
+
+def test_analyze_relocated_pending_revision_checks_the_verified_previous_upload(client, tmp_path):
+    import app
+
+    a, b, _, moved, _ = _revisions(tmp_path)
+    _import(client, a)
+    client.post("/api/selection", json={"global_id": moved, "status": "include"}).raise_for_status()
+    _import(client, b)
+    pending = app.store.read()
+    for upload in (pending["upload"], pending["revision"]["previous_upload"]):
+        path = Path(upload["path"])
+        upload["path"] = str(tmp_path / "original" / "uploads" / path.name)
+    app.store.write(pending)
+    client.post("/api/analyze").raise_for_status()
+    report = app.store.read()["revision"]
+    assert report["previous_file_available"]
+    assert report["decisions"]["changed"] == 1 and report["changed"][0]["global_id"] == moved
 
 
 @pytest.fixture()
@@ -133,6 +153,26 @@ def _c3_edits(client):
         state["build"] = {"status": "validated"}
         app_module.store.write(state)
     return records
+
+
+def test_reselect_exact_missing_source_restores_decisions_and_rejects_wrong_carry(client, tmp_path):
+    import app
+
+    a, b, kept, *_ = _revisions(tmp_path)
+    _import(client, a)
+    client.post("/api/selection", json={"global_id": kept, "status": "exclude"}).raise_for_status()
+    edits = _c3_edits(client)
+    Path(app.store.read()["upload"]["path"]).write_bytes(b"different bytes at the original path")
+    pending = _c3_pending(client, b)
+    assert not pending["carry_selection"]
+    assert _c3_confirm(client, pending, carry_manual_edits=True, acknowledge_unverified=True).status_code == 409
+    with a.open("rb") as source:
+        restored = client.post("/api/import", files={"file": ("selected-again.ifc", source)})
+    assert restored.json()["status"] == "ok"
+    state = app.store.read()
+    assert "recovery_error" not in state and state["manual_edits"] == edits
+    assert state["selection"]["overrides"] == {kept: "exclude"}
+    assert Path(state["upload"]["path"]).read_bytes() == a.read_bytes()
 
 
 def _c3_pending(client, path, carry_selection=True):

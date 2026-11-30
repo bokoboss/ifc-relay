@@ -67,6 +67,16 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
     vc_by_key = {int(v["key"]): v for v in vcs if "key" in v}
     items: list[dict[str, Any]] = []
     ledger = info.get("landing_ledger", [])
+    if info.get("railing_interference_error"):
+        items.append(_item("railing_diagnostic_failed", "check", [str(info["railing_interference_error"])],
+                           "วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ",
+                           "ระบบข้ามการวินิจฉัยราว ไม่ได้แปลว่าไม่มีราวทับ · ตรวจราวบนแปลนและใน IFC ก่อนยืนยัน"))
+    railings = info.get("railing_interference", [])
+    if railings:
+        rail_refs = [f"{r['source_global_id']}:{r['target_type']}:{r['target_key']}" for r in railings]
+        items.append(_item("railing_interference", "check", rail_refs, "ตรวจราวที่ทับแนวบันไดหรือชานพัก",
+                           "เทียบผิว IFC กับรูปทรง obstacle และระดับทางเดินก่อนยืนยันช่องเดินจริง",
+                           count=len(rail_refs)))
     if ledger:
         counts = info.get("summary", {})
         items.append(_item("landing_inventory", "info", [str(e["source_global_id"] or e["source_entity_id"]) for e in ledger],

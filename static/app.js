@@ -305,7 +305,7 @@ function renderWorkflowState(state) {
   const buildingNow = buildViswalkBtn.getAttribute('aria-busy') === 'true';
   if (!preparingNow && !validatingNow && !buildingNow) {
     setExportReady(current);
-    if (!current) setBuildOutputReady(false);
+    if (!current || build.status !== 'success') setBuildOutputReady(false);
   }
   const steps = {
     file: state.upload ? 'done' : 'next',

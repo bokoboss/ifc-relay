@@ -336,6 +336,7 @@ def match_supported_level(z: float, edge: list[list[float]], levels: list[dict[s
             _, _, surface, status, reason, contact = best
             return int(surface["level_key"]), 0.0, {
                 "status": status, "reason": reason, "source_global_id": surface.get("global_id"),
+                "level_key": int(surface["level_key"]),
                 "source_z": round(z, 6), "surface_z": round(float(surface["z"]), 6),
                 "delta_z": round(float(surface["z"]) - z, 6), "contact_length_m": round(contact, 6),
                 "same_stair": bool(parent_guid) and parent_guid == surface.get("parent_guid"),
@@ -344,7 +345,28 @@ def match_supported_level(z: float, edge: list[list[float]], levels: list[dict[s
     else:
         reason = "height_mismatch" if local else "no_spatial_support"
     key, offset, _ = match_level(z, levels, tolerance=PHYSICAL_LEVEL_TOLERANCE)
-    return key, offset, {"status": "unresolved", "reason": reason, "source_z": round(z, 6)}
+    candidates = []
+    for surface in surfaces:
+        polygon = surface["polygon"]
+        gap = line.distance(polygon)
+        contact = line.intersection(polygon.buffer(SURFACE_MATCH_TOLERANCE)).length
+        delta = float(surface["z"]) - z
+        if parent_guid and surface.get("parent_guid") and parent_guid != surface["parent_guid"]:
+            rejection = "different_stair_parent"
+        elif contact < min(.05, line.length * .1):
+            rejection = "insufficient_xy_contact"
+        elif any(item[2] is surface for item in supported):
+            rejection = "ambiguous_spatial_support"
+        else:
+            rejection = "no_supported_height_adjustment"
+        candidates.append({"source_global_id": surface.get("global_id"), "level_key": surface["level_key"],
+                           "surface_z": surface["z"], "bottom_z": surface["bottom_z"],
+                           "xy_gap_m": round(gap, 6), "contact_m": round(line.intersection(polygon).length, 6),
+                           "match_contact_m": round(contact, 6), "delta_z_m": round(delta, 6),
+                           "reason": rejection})
+    candidates.sort(key=lambda c: (c["xy_gap_m"], abs(c["delta_z_m"]), c["level_key"]))
+    return key, offset, {"status": "unresolved", "reason": reason, "source_z": round(z, 6),
+                         "disposition": "engineering_review", "candidates": candidates}
 
 
 def _riser_count(entity: Any) -> int | None:
