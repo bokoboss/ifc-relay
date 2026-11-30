@@ -12,6 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from typing import Any
 
+from export_geometry import INPX_GRID_M, overlap_class, prepare_export
+
 
 def _ensure_validation_import_compatibility(validate_only: bool) -> None:
     if not validate_only:
@@ -73,9 +75,12 @@ def classify_issues(engine: Any, warnings: list[dict[str, Any]], levels, areas, 
     for warning in warnings:
         issue = dict(warning)
         wtype = warning.get('type')
-        severity = 'warning'
+        severity = warning.get('severity') or 'warning'
         rationale = None
 
+        if severity == 'error':
+            issues.append(issue)
+            continue
         if wtype == 'level_without_walkable_area':
             level_key = int(warning['level_key'])
             if level_key not in obstacle_levels and level_key not in vertical_levels:
@@ -110,34 +115,89 @@ def classify_issues(engine: Any, warnings: list[dict[str, Any]], levels, areas, 
     return issues, counts
 
 
-def validate_geometry(engine: Any, input_path: Path) -> dict[str, Any]:
+def _validation_and_plan(engine: Any, input_path: Path):
     data = engine.load_json(input_path)
     units = data.get('project', {}).get('units', 'm')
     if units != 'm':
         raise ValueError("Geometry Engine v0.3 requires project.units = 'm'.")
 
-    levels, areas, obstacles, vertical = engine.build_geometry_model(data)
-    raw_warnings = engine.validate_model(levels, areas, obstacles, vertical)
-    vissim_obstacles = engine.prepare_vissim_obstacles(obstacles)
+    try:
+        levels, areas, obstacles, vertical = engine.build_geometry_model(data)
+    except ValueError as exc:
+        return {"status": "fail", "build_allowed": False, "geometry_valid": False,
+                "severity_counts": {"error": 1, "warning": 0, "info": 0}, "summary": {},
+                "issues": [{"type": "invalid_engine_geometry", "severity": "error", "reason": str(exc)}]}, None
+    wire_areas, wire_semantic, wire_obstacles, wire_vertical, mapping, errors, changes, overlaps = prepare_export(
+        engine, data, levels, areas, obstacles, vertical)
+    exported = not errors
+    checked_areas, checked_obstacles, checked_vertical = (
+        (wire_areas, wire_semantic, wire_vertical) if exported else (areas, obstacles, vertical))
+    raw_warnings = engine.validate_model(levels, checked_areas, checked_obstacles, checked_vertical)
     issues, severity_counts = classify_issues(
-        engine, raw_warnings, levels, areas, obstacles, vertical
+        engine, raw_warnings, levels, checked_areas, checked_obstacles, checked_vertical
     )
+    if exported:
+        raw_by_key = {r["key"]: r["geometry"] for r in obstacles}
+        wire_by_key = {r["key"]: r["geometry"] for r in wire_semantic}
+        for issue in issues:
+            if issue["type"] == "obstacle_overlap":
+                a, b = issue["objects"]
+                issue["overlap_class"] = overlap_class(raw_by_key[a], wire_by_key[a], raw_by_key[b], wire_by_key[b])
+                issue["pre_grid_overlap_m2"] = raw_by_key[a].intersection(raw_by_key[b]).area
+    geometry_valid = severity_counts["error"] == 0
+    issues.extend(errors)
+    severity_counts["error"] += len(errors)
+    build_allowed = severity_counts["error"] == 0
 
-    return {
-        'status': 'pass',
-        'build_allowed': severity_counts['error'] == 0,
+    validation = {
+        'status': 'pass' if build_allowed else 'fail',
+        'build_allowed': build_allowed,
+        'geometry_valid': geometry_valid,
         'engine_version': getattr(engine, 'ENGINE_VERSION', '0.3'),
         'summary': {
             'levels': len(levels),
             'areas': len(areas),
             'semantic_obstacles': len(obstacles),
-            'vissim_obstacles': len(vissim_obstacles),
+            'vissim_obstacles': len(wire_obstacles),
             'vertical_connections': len(vertical),
         },
         'severity_counts': severity_counts,
         'issues': issues,
         'raw_warning_count': len(raw_warnings),
+        'export_topology': {'passed': exported, 'grid_m': INPX_GRID_M, 'changes': changes},
+        'export_overlaps': overlaps,
+        'object_mapping': mapping,
     }
+    return validation, (levels, wire_areas, wire_semantic, wire_obstacles, wire_vertical) if build_allowed else None
+
+
+def validate_geometry(engine: Any, input_path: Path) -> dict[str, Any]:
+    return _validation_and_plan(engine, input_path)[0]
+
+
+def _check_saved_network(output_path, report_path, prog_id, validation):
+    from inpx_readback import network_xml, verify_saved_polygons
+    from vissim_diagnostics import network_logs
+    from vissim_readback import compare, read_network
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    xml = network_xml(output_path)
+    saved = verify_saved_polygons(report, xml[1])
+    validation["saved_topology"] = saved
+    if not saved["passed"]:
+        validation["build_allowed"] = False
+        validation["status"] = "fail"
+        for finding in saved["findings"]:
+            validation["issues"].append({"type": "invalid_saved_geometry", "severity": "error", **finding})
+        validation["severity_counts"]["error"] += len(saved["findings"])
+        validation["vissim_diagnostics"] = network_logs(output_path, validation["object_mapping"])
+        return
+    try:
+        validation["readback"] = compare(report, read_network(prog_id, str(output_path)), xml=xml)
+    except Exception as exc:  # a saved draft still exists when COM readback fails
+        validation["readback"] = {"passed": False, "findings": [
+            {"severity": "fail", "kind": "readback_failed", "detail": f"{type(exc).__name__}: {exc}"}]}
+    validation["vissim_diagnostics"] = network_logs(output_path, validation["object_mapping"])
 
 
 def main() -> int:
@@ -169,7 +229,7 @@ def main() -> int:
         raise FileNotFoundError(f'Base Vissim network not found: {base_network}')
 
     engine = load_engine(engine_path, args.validate_only)
-    validation = validate_geometry(engine, input_path)
+    validation, plan = _validation_and_plan(engine, input_path)
     validation_output.write_text(
         json.dumps(validation, indent=2, ensure_ascii=False), encoding='utf-8'
     )
@@ -180,8 +240,11 @@ def main() -> int:
     print(json.dumps(validation['severity_counts'], ensure_ascii=False))
 
     if args.validate_only:
-        print('VALIDATION_ONLY: PASS')
+        print('VALIDATION_ONLY: PASS' if validation['build_allowed'] else 'VALIDATION_ONLY: BLOCKED')
         return 0
+    if plan is None:
+        print("INPX export blocked by geometry validation.", file=sys.stderr)
+        return 2
 
     if platform.system().lower() != 'windows':
         raise RuntimeError('Vissim COM build requires Windows.')
@@ -201,6 +264,11 @@ def main() -> int:
     engine.OUTPUT_DIR = output_path.parent
     engine.OUTPUT_FILE = output_path
     engine.REPORT_FILE = report_path
+    # Both the bundled engine and compatible local v0.3 engines use these
+    # entry points from main. Give report and SendToVissim the same audited plan.
+    levels, areas, semantic_obstacles, export_obstacles, vertical = plan
+    engine.build_geometry_model = lambda _: (levels, areas, semantic_obstacles, vertical)
+    engine.prepare_vissim_obstacles = lambda _: export_obstacles
 
     # Talk to whichever supported Vissim release is installed (2026, 2025 ...).
     # A release that is installed but will not start (licence, first-run dialog,
@@ -213,7 +281,7 @@ def main() -> int:
     original_input = builtins.input
     builtins.input = lambda prompt='': (print(f'{prompt}[auto-close]'), '')[1]
     try:
-        run_with_fallback(engine, progs)
+        prog_id = run_with_fallback(engine, progs)
     finally:
         builtins.input = original_input
 
@@ -221,6 +289,10 @@ def main() -> int:
         raise RuntimeError(f'Vissim build returned without output file: {output_path}')
     if not report_path.exists():
         raise RuntimeError(f'Geometry Engine report missing: {report_path}')
+    _check_saved_network(output_path, report_path, prog_id, validation)
+    validation_output.write_text(json.dumps(validation, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not validation["build_allowed"]:
+        raise RuntimeError(f"Saved INPX geometry failed verification: {validation_output}")
 
     print('BUILD_OUTPUT:', output_path)
     print('BUILD_REPORT:', report_path)

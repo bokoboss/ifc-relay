@@ -8,7 +8,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, mapping
+from shapely.errors import GEOSException
 from shapely.ops import unary_union
 
 from ifc_service import (
@@ -38,6 +39,8 @@ STOREY_DATUM_WARNING = 0.05
 # out of the walkable floor until the engineer includes them (sunscreens, canopies,
 # mezzanines) - IFC predefined type FLOOR alone is not proof that a slab is walkable.
 OFF_LEVEL_MERGE_MAX = 0.40
+# Base elevations corroborate an independently modeled floor plane.
+FLOOR_BASE_MATCH_TOLERANCE_M = 0.001
 # Interior rings of merged floor regions smaller than this are slab-joint
 # precision gaps, not pedestrian-relevant voids; no void mask is generated.
 MIN_VOID_MASK_AREA = 0.05
@@ -269,6 +272,8 @@ def build_semantic_model(
     """
     selection_overrides = dict(selection_overrides or {})
     ifcopenshell, util_element, util_unit = _imports()
+    from ifc_floor_profiles import FloorProfileError, recover_floor_profile
+
     model = ifcopenshell.open(str(path))
     unit_scale = float(util_unit.calculate_unit_scale(model))
     lookup = storey_lookup(model)
@@ -327,21 +332,6 @@ def build_semantic_model(
 
     def diag(code: str, ids: list[str] | None = None, **metrics: Any) -> None:
         diagnostics.append({"code": code, "ids": [str(i) for i in (ids or []) if i], **metrics})
-
-    # Elements IfcOpenShell could not tessellate are missing from this model: say so.
-    mesh_failed = geometry_payload.get("mesh_failures") or []
-    if mesh_failed:
-        failed_ids = []
-        for failure in mesh_failed:
-            try:
-                failed_ids.append(global_id(model.by_id(int(failure.get("shape_id")))) or str(failure.get("shape_id")))
-            except Exception:  # noqa: BLE001 - unknown id: keep the number
-                failed_ids.append(str(failure.get("shape_id")))
-        warnings.append(
-            f"{len(mesh_failed)} element(s) could not be tessellated by IfcOpenShell and are missing from the "
-            f"pedestrian model (first: {mesh_failed[0].get('error')})."
-        )
-        diag("mesh_failed", failed_ids, count=len(mesh_failed))
 
     for door in model.by_type("IfcDoor"):
         if effective_status(door, selection_overrides) != "include":
@@ -512,6 +502,8 @@ def build_semantic_model(
     # Pass 1: collect every included slab with its footprint and walking height.
     slab_candidates: list[dict[str, Any]] = []
     landing_ledger: list[dict[str, Any]] = []
+    recovered_ids: set[int] = set()
+    floor_profile_recoveries: list[dict[str, Any]] = []
 
     for slab in model.by_type("IfcSlab"):
         guid = global_id(slab)
@@ -556,38 +548,59 @@ def build_semantic_model(
             continue
 
         mesh = mesh_by_id.get(int(slab.id()))
-        if mesh is None:
-            warnings.append(f"Included slab {guid or slab.id()} has no cached mesh.")
-            continue
-
-        footprint_geom = mesh_footprint(mesh.get("vertices", []), mesh.get("indices", []))
-        components = polygon_components(footprint_geom)
-        if not components:
-            if entry is not None:
-                entry["reason"] = "invalid_footprint"
-            warnings.append(f"Included slab {guid or slab.id()} produced no valid 2D footprint.")
-            continue
-
+        components = polygon_components(mesh_footprint(mesh.get("vertices", []), mesh.get("indices", []))) if mesh else []
         level_key = resolve_level_key(slab)
-        if level_key is None:
+        recovery = None
+        if not components:
+            try:
+                recovered = recover_floor_profile(slab, unit_scale)
+            except (FloorProfileError, AttributeError, TypeError, ValueError, RuntimeError, GEOSException) as exc:
+                reason = str(exc) if isinstance(exc, FloorProfileError) else "invalid_source_profile"
+                diag("floor_profile_recovery_failed", [guid or str(slab.id())], reason=reason)
+                if entry is not None and mesh:
+                    entry["reason"] = "invalid_footprint"
+                issue = "has no cached mesh" if mesh is None else "produced no valid 2D footprint"
+                warnings.append(f"Included slab {guid or slab.id()} {issue}. Profile recovery: {reason}.")
+                continue
+            components, bottom_z, top_z, max_join = recovered
+            recovered_ids.add(int(slab.id()))
+            recovery = {"source_global_id": guid, "source_entity_id": int(slab.id()),
+                        "source_storey_level_key": level_key, "bottom_z": round(bottom_z, 6),
+                        "top_z": round(top_z, 6), "max_profile_join_m": round(max_join, 9),
+                        "geometry": mapping(unary_union(components))}
+            floor_profile_recoveries.append(recovery)
             if entry is not None:
-                entry["reason"] = "missing_storey"
-            warnings.append(f"Slab {guid or slab.id()} is not assigned to a building storey.")
-            continue
+                entry["source_geometry"]["method"] = "swept_profile"
+        else:
+            bbmin, bbmax = mesh_bounds(mesh)
+            bottom_z, top_z = bbmin[2], bbmax[2]
 
-        bbmin, bbmax = mesh_bounds(mesh)
         if entry is not None:
-            entry.update(source_z=float(bbmax[2]), reason="awaiting_area_mapping")
+            entry.update(source_z=float(top_z), reason="awaiting_area_mapping")
         slab_candidates.append({
             "slab": slab,
             "guid": guid,
             "level_key": level_key,
             "components": components,
-            "top_z": float(bbmax[2]),
-            "bottom_z": float(bbmin[2]),
+            "top_z": float(top_z),
+            "bottom_z": float(bottom_z),
             "parent_guid": global_id(parent) if parent is not None else None,
             "is_landing": is_landing,
+            "recovery": recovery,
         })
+
+    failed_ids = []
+    for failure in geometry_payload.get("mesh_failures") or []:
+        shape_id = failure.get("shape_id")
+        try:
+            if int(shape_id) in recovered_ids:
+                continue
+            failed_ids.append(global_id(model.by_id(int(shape_id))) or str(shape_id))
+        except (TypeError, ValueError, RuntimeError):
+            failed_ids.append(str(shape_id))
+    if failed_ids:
+        warnings.append(f"{len(failed_ids)} element(s) could not be tessellated by IfcOpenShell and are missing from this model.")
+        diag("mesh_failed", failed_ids, count=len(failed_ids))
 
     # Walking datum per storey: footprint-area-weighted median top of included
     # non-landing slabs. Weighting by area keeps many small FLOOR-typed pieces
@@ -595,15 +608,28 @@ def build_semantic_model(
     # Storey Elevation stays the output level z (regression-stable); the datum
     # is used to classify landings and to snap stair ends.
     floor_tops_by_level: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    unfiltered_tops_by_level: dict[int, list[tuple[float, float]]] = defaultdict(list)
     for cand in slab_candidates:
-        if not cand["is_landing"]:
-            area = sum(c.area for c in cand["components"])
-            floor_tops_by_level[cand["level_key"]].append((cand["top_z"], area))
+        key = cand["level_key"]
+        if cand["is_landing"] or key is None:
+            continue
+        top = cand["top_z"]
+        measurement = (top, sum(c.area for c in cand["components"]))
+        if abs(top - level_z_by_key[key]) <= OFF_LEVEL_MERGE_MAX:
+            floor_tops_by_level[key].append(measurement)
+        # An independently handled floor must not become the storey's datum
+        # merely because the storey has no tessellated floor near its nominal Z.
+        if not cand["recovery"] and selection_overrides.get(cand["guid"]) != "include":
+            unfiltered_tops_by_level[key].append(measurement)
 
     level_datum_by_key: dict[int, float] = {}
+    fallback_datum_keys: set[int] = set()
     for level in levels:
         key = int(level["key"])
-        tops = sorted(floor_tops_by_level.get(key, []))
+        tops = floor_tops_by_level.get(key) or unfiltered_tops_by_level.get(key)
+        if tops and key not in floor_tops_by_level:
+            floor_tops_by_level[key] = tops
+            fallback_datum_keys.add(key)
         if tops:
             datum = area_weighted_median(tops)
             shift = datum - level_z_by_key[key]
@@ -618,56 +644,58 @@ def build_semantic_model(
 
     # Pass 2: route storey floors vs. intermediate landings vs. off-level slabs.
     intermediate_landings: list[dict[str, Any]] = []
+    independent_floors: list[dict[str, Any]] = []
     off_level_slabs: list[dict[str, Any]] = []
     flattened_steps: list[dict[str, Any]] = []
     for cand in slab_candidates:
         level_key = cand["level_key"]
-        datum = level_datum_by_key[level_key]
-        if cand["is_landing"] or selection_overrides.get(cand["guid"]) == "include":
-            matching = [k for k, z in level_datum_by_key.items()
-                        if abs(cand["top_z"] - z) <= PHYSICAL_LEVEL_TOLERANCE]
+        # Recovered floors keep their source elevation through area placement.
+        # Existing tessellated floors keep the established storey datum policy.
+        references = level_z_by_key if cand["recovery"] else level_datum_by_key
+        offset_limit = (PHYSICAL_LEVEL_TOLERANCE if cand["recovery"] or level_key in fallback_datum_keys
+                        else OFF_LEVEL_MERGE_MAX)
+        datum = references.get(level_key)
+        explicit = selection_overrides.get(cand["guid"]) == "include"
+        if cand["is_landing"] or explicit or datum is None or abs(cand["top_z"] - datum) > offset_limit:
+            matching = [k for k, z in references.items()
+                        if abs(cand["top_z"] - z) <= PHYSICAL_LEVEL_TOLERANCE
+                        and (cand["is_landing"] or explicit or k in floor_tops_by_level)]
             if matching:
-                level_key = min(matching, key=lambda k: (abs(cand["top_z"] - level_datum_by_key[k]),
-                                                        k != level_key, k))
-                cand["level_key"] = level_key
-                datum = level_datum_by_key[level_key]
-        if cand["is_landing"] and abs(cand["top_z"] - datum) > PHYSICAL_LEVEL_TOLERANCE:
+                level_key = min(matching, key=lambda k: (abs(cand["top_z"] - references[k]),
+                                                         k != level_key, k))
+                datum = references[level_key]
+        if explicit and not cand["is_landing"] and (datum is None or abs(cand["top_z"] - datum) > offset_limit):
+            nominal_matches = [k for k, z in level_z_by_key.items() if abs(cand["top_z"] - z) <= PHYSICAL_LEVEL_TOLERANCE]
+            if nominal_matches:
+                level_key = min(nominal_matches, key=lambda k: (k != level_key, k))
+                datum = level_z_by_key[level_key]
+        if level_key != cand["level_key"]:
+            diag("floor_level_remapped", [cand["guid"]], source_level_key=cand["level_key"], level_key=level_key)
+        offset = cand["top_z"] - datum if datum is not None else None
+        if cand["is_landing"] and (offset is None or abs(offset) > PHYSICAL_LEVEL_TOLERANCE):
             intermediate_landings.append(cand)
             continue
-        offset = cand["top_z"] - datum
-        if not cand["is_landing"] and abs(offset) > INTERMEDIATE_LANDING_THRESHOLD:
-            explicit = bool(cand["guid"]) and selection_overrides.get(cand["guid"]) == "include"
+        if not cand["is_landing"] and (offset is None or abs(offset) > offset_limit):
             area = round(sum(c.area for c in cand["components"]), 3)
-            if abs(offset) > OFF_LEVEL_MERGE_MAX and not explicit:
-                # Too far from the floor to be a step or a sunken finish (e.g. sunscreens,
-                # canopies, mezzanines): not walkable until the engineer includes it.
-                off_level_slabs.append({
-                    "global_id": cand["guid"], "level_key": level_key, "top_z": round(cand["top_z"], 3),
-                    "offset_m": round(offset, 3), "area_m2": area,
-                    "name": entity_name(cand["slab"], f"IFC Slab {cand['slab'].id()}"), "decision": "auto",
-                })
-                warnings.append(
-                    f"Floor slab {cand['guid'] or cand['slab'].id()} top ({cand['top_z']:.3f} m) is "
-                    f"{offset:+.3f} m from its storey floor; left out of level {level_key} (not walkable until included in review)."
-                )
-                continue
-            if explicit and abs(offset) > OFF_LEVEL_MERGE_MAX:
-                # Included by the engineer: a mezzanine / raised floor gets a level of
-                # its own at its real height (like an intermediate landing) instead of
-                # being flattened onto the storey floor.
-                off_level_slabs.append({
-                    "global_id": cand["guid"], "level_key": level_key, "top_z": round(cand["top_z"], 3),
-                    "offset_m": round(offset, 3), "area_m2": area,
-                    "name": entity_name(cand["slab"], f"IFC Slab {cand['slab'].id()}"), "decision": "include",
-                })
-                cand["is_mezzanine"] = True
-                intermediate_landings.append(cand)
-                warnings.append(
-                    f"Floor slab {cand['guid'] or cand['slab'].id()} top ({cand['top_z']:.3f} m) is "
-                    f"{offset:+.3f} m from its storey floor; included as its own level (mezzanine). "
-                    "Connect it with a stair/ramp or it will be unreachable."
-                )
-                continue
+            off_level = {"global_id": cand["guid"], "level_key": level_key, "top_z": round(cand["top_z"], 3),
+                         "offset_m": round(offset, 3) if offset is not None else None, "area_m2": area,
+                         "name": entity_name(cand["slab"], f"IFC Slab {cand['slab'].id()}"),
+                         "decision": "include" if explicit else "auto"}
+            off_level_slabs.append(off_level)
+            if explicit or cand["recovery"]:
+                # Keep the physical plane for barrier mapping. Off-level floor
+                # geometry enters the walkable model only after explicit inclusion.
+                cand.update(walkable=explicit, off_level=off_level)
+                independent_floors.append(cand)
+            location = (f"is {offset:+.3f} m from its storey floor" if datum is not None
+                        else "has no matching storey floor")
+            outcome = ("included as its own level (mezzanine)" if explicit else
+                       f"left out of level {level_key} (not walkable until included in review)" if level_key is not None
+                       else "left out of walkable geometry until included in review")
+            warnings.append(f"Floor slab {cand['guid'] or cand['slab'].id()} top ({cand['top_z']:.3f} m) {location}; {outcome}.")
+            continue
+        if not cand["is_landing"] and abs(offset) > INTERMEDIATE_LANDING_THRESHOLD:
+            area = round(sum(c.area for c in cand["components"]), 3)
             warnings.append(
                 f"Floor slab {cand['guid'] or cand['slab'].id()} top ({cand['top_z']:.3f} m) is "
                 f"{offset:+.3f} m from its storey floor; merged into level {level_key}. Review whether it is a mezzanine or step."
@@ -692,14 +720,16 @@ def build_semantic_model(
     for level_key in sorted(walkable_components_by_level):
         floor_members = [c for c in slab_candidates
                          if c.get("assigned_level_key") == level_key]
-        source_components = [p for c in floor_members if not c["is_landing"] for p in c["components"]]
-        landing_components = [p for c in floor_members if c["is_landing"] for p in c["components"]]
+        source_components = [p for c in floor_members if not c["is_landing"] and not c["recovery"]
+                             for p in c["components"]]
+        preserved_components = [p for c in floor_members if c["is_landing"] or c["recovery"]
+                                for p in c["components"]]
         gap_stats: dict[str, Any] = {}
         merged_regions = merge_walkable_components(source_components, grid_size=0.005, stats=gap_stats)
-        landing_holes = [h for p in polygon_components(unary_union(landing_components))
-                         for h in hole_polygons(p)]
-        merged_regions = polygon_components(unary_union([*merged_regions, *landing_components]).difference(
-            unary_union(landing_holes)))
+        preserved_holes = [h for p in polygon_components(unary_union(preserved_components))
+                           for h in hole_polygons(p)]
+        merged_regions = polygon_components(unary_union([*merged_regions, *preserved_components]).difference(
+            unary_union(preserved_holes)))
         for piece in gap_stats.get("repairs", []):
             c = piece.centroid
             gap_repairs.append({"level_key": level_key, "centroid": [round(c.x, 2), round(c.y, 2)],
@@ -745,7 +775,7 @@ def build_semantic_model(
 
             holes = hole_polygons(region)
             small = [h for h in holes if h.area < MIN_VOID_MASK_AREA
-                     and not any(h.intersection(lh).area > EPS for lh in landing_holes)]
+                     and not any(h.intersection(lh).area > EPS for lh in preserved_holes)]
             ignored_void_count += len(small)
             holes = [h for h in holes if h not in small]
             for hole_no, hole in enumerate(holes, start=1):
@@ -775,22 +805,35 @@ def build_semantic_model(
     # ---------------------------------------------------------
     landing_levels, landing_assignments = assign_landing_levels(
         [c["top_z"] for c in intermediate_landings],
-        [{"key": k, "z": z} for k, z in level_datum_by_key.items()],
+        [],
         key_start=max(LANDING_LEVEL_KEY_START, len(levels) + 1),
     )
     for candidate, assigned in zip(intermediate_landings, landing_assignments):
         candidate["assigned_level_key"] = assigned
+
+    floor_levels, floor_assignments = assign_landing_levels(
+        [c["top_z"] for c in independent_floors], levels + landing_levels,
+        key_start=max(LANDING_LEVEL_KEY_START, len(levels) + 1) + len(landing_levels),
+    )
+    for candidate, assigned in zip(independent_floors, floor_assignments):
+        candidate["physical_level_key"] = assigned
+        candidate["off_level"]["physical_level_key"] = assigned
+        if candidate["walkable"]:
+            candidate["assigned_level_key"] = assigned
+
+    surface_levels = [*landing_levels, *floor_levels]
+    for level in floor_levels:
+        level["name"] = level["name"].replace("Landing", "Mezzanine", 1)
+        level["generated_from"] = "independent_floor_slab"
+    physical_floor_keys = set(floor_assignments)
     landing_area_count = 0
-    for landing_level in landing_levels:
-        members = [
-            c for c in intermediate_landings if c["assigned_level_key"] == landing_level["key"]
-        ]
-        if members and all(m.get("is_mezzanine") for m in members):
-            landing_level["name"] = landing_level["name"].replace("Landing", "Mezzanine", 1)
-        # A generated physical plane keeps its world height, independent of its container datum.
-        base_key = members[0]["level_key"]
-        landing_level["match_z"] = landing_level["z"]
-        landing_level["source_storey_level_key"] = base_key
+    for level in surface_levels:
+        sources = [c for c in intermediate_landings + independent_floors
+                   if c.get("physical_level_key", c.get("assigned_level_key")) == level["key"]]
+        level["source_storey_level_key"] = sources[0]["level_key"]
+        members = [c for c in sources if "assigned_level_key" in c]
+        if not members:
+            continue
 
         components: list[Polygon] = []
         for member in members:
@@ -799,17 +842,17 @@ def build_semantic_model(
         regions = merge_walkable_components(components, grid_size=0, close_gap=0)
         if not regions:
             warnings.append(
-                f"{landing_level['name']}: {len(members)} landing slab(s) could not be consolidated."
+                f"{level['name']}: {len(members)} slab(s) could not be consolidated."
             )
             continue
         for region_no, region in enumerate(regions, start=1):
-            name = f"{'Mezzanine' if all(m.get('is_mezzanine') for m in members) else 'Landing'} - {landing_level['name']}"
+            name = f"{'Mezzanine' if level in floor_levels else 'Landing'} - {level['name']}"
             if len(regions) > 1:
                 name += f" [region {region_no}/{len(regions)}]"
             if region.interiors:
                 for hole in hole_polygons(region):
                     generated_void_masks.append({"name": f"Landing Void - {name}",
-                                                 "type": "walkable_void_mask", "level_key": int(landing_level["key"]),
+                                                 "type": "walkable_void_mask", "level_key": int(level["key"]),
                                                  "height": .05, "z_offset": 0., "polygon": polygon_points(hole),
                                                  "generated": True, "generated_from": "landing_union_interior_ring"})
                     walkable_void_count += 1
@@ -818,7 +861,7 @@ def build_semantic_model(
             areas.append({
                 "key": area_key,
                 "name": name,
-                "level_key": int(landing_level["key"]),
+                "level_key": int(level["key"]),
                 "polygon": polygon_points(region),
                 "ifc_source_entity_ids": [int(m["slab"].id()) for m in contributors],
                 "ifc_source_global_ids": [m["guid"] for m in contributors if m["guid"]],
@@ -827,12 +870,43 @@ def build_semantic_model(
                 "landing_support": any(m["is_landing"] for m in contributors),
             })
             area_key += 1
-            landing_area_count += 1
+            landing_area_count += any(m["is_landing"] for m in contributors)
         walkable_source_slab_count += len(members)
 
-    levels.extend(
-        {k: v for k, v in lv.items() if k != "match_z"} for lv in landing_levels
-    )
+    levels.extend(surface_levels)
+    level_z_by_key.update({int(lv["key"]): float(lv["z"]) for lv in surface_levels})
+    level_name_by_key.update({int(lv["key"]): str(lv["name"]) for lv in surface_levels})
+    for cand in slab_candidates:
+        if cand["recovery"]:
+            cand["recovery"].update(
+                physical_level_key=cand.get("physical_level_key", cand.get("assigned_level_key")),
+                walkability="included" if "assigned_level_key" in cand else "review",
+            )
+
+    physical_storey_components: dict[int, list[Polygon]] = defaultdict(list)
+    for cand in slab_candidates:
+        key = cand.get("assigned_level_key")
+        if (not cand["is_landing"] and key in level_datum_by_key
+                and abs(cand["top_z"] - level_datum_by_key[key]) <= FLOOR_BASE_MATCH_TOLERANCE_M):
+            physical_storey_components[key].extend(cand["components"])
+    physical_storeys = {key: unary_union(parts) for key, parts in physical_storey_components.items()}
+    barrier_level_changes = {}
+
+    def resolve_barrier_level(entity: Any, bottom_z: float, footprint: Polygon) -> int | None:
+        source_key = resolve_level_key(entity)
+        if source_key is not None and abs(bottom_z - level_datum_by_key[source_key]) <= FLOOR_BASE_MATCH_TOLERANCE_M:
+            return source_key
+        matching = {key for key in physical_floor_keys
+                    if abs(bottom_z - level_z_by_key[key]) <= FLOOR_BASE_MATCH_TOLERANCE_M}
+        matching.update(key for key, ground in physical_storeys.items()
+                        if abs(bottom_z - level_datum_by_key[key]) <= FLOOR_BASE_MATCH_TOLERANCE_M
+                        and ground.intersects(footprint))
+        if len(matching) == 1:
+            [target_key] = matching
+            if target_key != source_key:
+                barrier_level_changes[int(entity.id())] = (source_key, target_key, bottom_z)
+            return target_key
+        return source_key
 
     # ---------------------------------------------------------
     # Physical wall segments (door openings split here)
@@ -861,7 +935,7 @@ def build_semantic_model(
         axis = axis_from_footprint(footprint)
         bbmin, bbmax = mesh_bounds(mesh)
         height = max(bbmax[2] - bbmin[2], 0.05)
-        level_key = resolve_level_key(wall)
+        level_key = resolve_barrier_level(wall, bbmin[2], footprint)
         if level_key is None:
             warnings.append(f"Wall {global_id(wall) or wall.id()} has no storey; skipped.")
             continue
@@ -982,9 +1056,23 @@ def build_semantic_model(
     columns, obstacles = build_columns_and_obstacles(
         model, prepend=[*generated_void_masks, *polygon_wall_obstacles],
         is_included=lambda element: effective_status(element, selection_overrides) == "include",
-        mesh_by_id=mesh_by_id, resolve_level_key=resolve_level_key,
-        level_z_by_key=level_z_by_key, levels=levels, warnings=warnings,
+        mesh_by_id=mesh_by_id, resolve_level_key=resolve_barrier_level,
+        level_z_by_key=level_z_by_key, levels=levels, physical_floor_keys=physical_floor_keys,
+        warnings=warnings,
     )
+    emitted_base_levels = {b["ifc_entity_id"]: b for b in walls + columns + obstacles
+                           if "ifc_entity_id" in b and "replicated_from_level" not in b}
+    remapped_walls = {}
+    for entity_id, (source_key, target_key, bottom_z) in barrier_level_changes.items():
+        barrier = emitted_base_levels.get(entity_id)
+        if barrier is not None and barrier["level_key"] == target_key:
+            diag("barrier_level_remapped", [barrier.get("ifc_global_id") or str(entity_id)],
+                 source_level_key=source_key, level_key=target_key, source_base_z=round(bottom_z, 6))
+            if barrier.get("logical_wall_global_id"):
+                remapped_walls[barrier["logical_wall_global_id"]] = target_key
+    for opening in opening_candidates:
+        if opening["host_wall_global_id"] in remapped_walls:
+            opening["level_key"] = remapped_walls[opening["host_wall_global_id"]]
 
     # ---------------------------------------------------------
     # Vertical connections (geometry-aware, one record per flight)
@@ -994,7 +1082,8 @@ def build_semantic_model(
         for level in levels
         if not level.get("generated")
     ] + [
-        {"key": int(lv["key"]), "z": float(lv["match_z"]), "generated": True} for lv in landing_levels
+        {"key": int(lv["key"]), "z": float(lv["z"]), "generated": True}
+        for lv in surface_levels if any(a["level_key"] == lv["key"] for a in areas)
     ]
 
     def _included(entity: Any) -> bool:
@@ -1014,24 +1103,20 @@ def build_semantic_model(
     )
     warnings.extend(unit_warnings)
 
+    support_surfaces = [{"level_key": c["assigned_level_key"], "z": c["top_z"],
+                         "bottom_z": c["bottom_z"], "polygon": p,
+                         "global_id": c["guid"], "parent_guid": c["parent_guid"]}
+                        for c in slab_candidates if "assigned_level_key" in c
+                        for p in c["components"]]
     vertical_connections, vertical_warnings = build_vertical_connections(
         vertical_units,
         mesh_for=lambda e: mesh_by_id.get(int(e.id())),
         footprint_for=lambda m: largest_polygon(mesh_footprint(m.get("vertices", []), m.get("indices", []))),
         all_levels=match_levels,
-        support_surfaces=[{"level_key": c["assigned_level_key"], "z": c["top_z"],
-                           "bottom_z": c["bottom_z"], "polygon": p,
-                           "global_id": c["guid"], "parent_guid": c["parent_guid"]}
-                          for c in slab_candidates if "assigned_level_key" in c
-                          for p in c["components"]],
+        support_surfaces=support_surfaces,
         unit_scale=unit_scale,
     )
     warnings.extend(vertical_warnings)
-    for vc in vertical_connections:
-        for end, support in vc["endpoint_support"].items():
-            if support["status"] == "unresolved":
-                diag("stair_endpoint_unresolved", [vc["ifc_global_id"]], end=end,
-                     reason=support["reason"], source_z=support["source_z"])
 
     for element in model.by_type("IfcTransportElement"):
         if _included(element):
@@ -1076,6 +1161,12 @@ def build_semantic_model(
         )
 
     trim_ramp_end_overlaps(vertical_connections, areas, obstacles)
+    from stair_treatments import refine_stairs, stair_source_mapping
+    vertical_connections, obstacles = refine_stairs(
+        {"defaults": MODEL_DEFAULTS, "levels": levels, "areas": areas, "walls": walls, "columns": columns,
+         "obstacles": obstacles, "vertical_connections": vertical_connections},
+        model, mesh_by_id, support_surfaces, unit_scale,
+    )
 
     key_ranges = assign_key_ranges({
         "areas": areas,
@@ -1084,6 +1175,20 @@ def build_semantic_model(
         "obstacles": obstacles,
         "vertical_connections": vertical_connections,
     })
+    stair_mapping = stair_source_mapping(vertical_connections)
+    for flight in vertical_connections:
+        if flight.get("corridor_index", 1) != 1:
+            continue
+        for end, support in flight["endpoint_support"].items():
+            if support["status"] == "unresolved":
+                reason = support.get("tread_fallback", {}).get("reason", support["reason"])
+                identity = flight["ifc_global_id"] or str(flight["ifc_entity_id"])
+                diag("stair_endpoint_unresolved", [identity], end=end, reason=reason, source_z=support["source_z"])
+                which = "bottom" if end == "start" else "top"
+                warnings.append(
+                    f"Vertical element {identity}: {which} at z={support['source_z']:.3f} m matches no storey or "
+                    f"landing level with spatial support ({reason}); z offset used. Verify connection in Vissim."
+                )
     finalize_landing_ledger(landing_ledger, slab_candidates, areas, obstacles, levels)
     from railing_diagnostics import railing_interference
     railing_error = None
@@ -1104,7 +1209,7 @@ def build_semantic_model(
             # The defaults the Geometry Engine will apply to records without their own
             # height/offset (the diagnostic must not assume different ones).
             "defaults": MODEL_DEFAULTS,
-            "levels": levels + [lv for lv in landing_levels],
+            "levels": levels,
             "areas": areas, "walls": walls, "columns": columns, "obstacles": obstacles,
             "vertical_connections": vertical_connections,
             "anchors": exit_anchors,
@@ -1147,6 +1252,8 @@ def build_semantic_model(
             if v["level_match"][end] == "offset" or abs(v.get(f"{end}_z_offset", 0)) > 1e-5
         ),
         "generated_landing_levels": len(landing_levels),
+        "independent_floor_levels": len(floor_levels),
+        "recovered_floor_profiles": len(floor_profile_recoveries),
         "off_level_slabs": len(off_level_slabs),
         "off_level_slabs_excluded": sum(1 for x in off_level_slabs if x["decision"] != "include"),
         "isolated_zones": len(connectivity.get("isolated_zones", [])) if isinstance(connectivity, dict) else 0,
@@ -1197,10 +1304,12 @@ def build_semantic_model(
             # Full list: the Viswalk checklist is built from it. The UI pages it.
             "opening_candidates": opening_candidates,
             "off_level_slabs": off_level_slabs,
+            "floor_profile_recoveries": floor_profile_recoveries,
             "flattened_steps": flattened_steps,
             "gap_repairs": gap_repairs,
             "diagnostics": diagnostics,
             "landing_ledger": landing_ledger,
+            "stair_source_mapping": stair_mapping,
             "railing_interference": railing_review,
             "railing_interference_error": railing_error,
             "verification": {"geometry_valid": None,
@@ -1273,4 +1382,5 @@ def build_semantic_to_file(path: Path, output_path: Path, overrides: dict[str, s
     write_semantic_model(output_path, model)
     info = model["ifc_semantic"]
     return {"summary": info["summary"], "warnings": info["warnings"],
-            "outcome": "partial" if geometry.get("mesh_failures") else "success"}
+            "outcome": "partial" if any(d["code"] in {"mesh_failed", "floor_profile_recovery_failed"}
+                                        for d in info["diagnostics"]) else "success"}

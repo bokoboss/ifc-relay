@@ -1110,7 +1110,7 @@ def validate_current_semantic() -> dict[str, Any]:
     commit_build_status(semantic_path, {
         "status": "validated",
         "validation": result,
-        "message": "Geometry Engine validation complete. Build Viswalk is ready.",
+        "message": "Geometry Engine validation complete.",
     })
     return result
 
@@ -1363,6 +1363,7 @@ def write_build_manifest(result: dict[str, Any], gate: dict[str, Any], validatio
         "output_inpx": out.name,
         "engine_severity_counts": validation.get("severity_counts"),
         "engineering_gate": gate,
+        "verification": gate["verification"],
         "check_in_viswalk": [{"id": i["id"], "title": i["title"], "count": i["count"]}
                              for i in gate["items"] if i["policy"] == "check"],
         "viswalk_verified": False,
@@ -1461,6 +1462,9 @@ def _build_current_semantic_in_vissim() -> dict[str, Any]:
             raise GateNotPassed(gate)
         state_for_semantic_generation(semantic_path)
         result = build_vissim_model(APP_DIR, PROJECT_ROOT, semantic_path, source_name)
+        if result.get("validation") is not None:
+            validation = result["validation"]
+            gate = _current_gate(state_for_semantic_generation(semantic_path), validation, semantic_path)
         write_build_manifest(result, gate, validation, upload, semantic_path)
     except GateNotPassed as exc:
         raise HTTPException(status_code=409, detail="ยังสร้างไฟล์ไม่ได้ · " + gate_message_th(exc.gate))

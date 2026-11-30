@@ -14,6 +14,7 @@ from shapely.strtree import STRtree
 
 from connectivity_service import HEADROOM_CLEAR
 from ifc_vertical_service import SURFACE_MATCH_TOLERANCE
+from stair_geometry import AREA_EPS, EXPORT_GRID_M, clip_positive as _clip_positive, walking_band_projection
 
 
 def _components(shape):
@@ -58,26 +59,14 @@ def _clipped_vertices(vertices, hull, region):
 def _surface_plane(target, levels):
     if "start_level" not in target:
         return (0., 0., levels[target["level_key"]], 0., 0.)
-    a, b, c, d = target["polygon"]
+    a, b = target.get("bottom_edge", target["polygon"][:2])
+    c, d = target.get("top_edge", target["polygon"][2:])
     x, y = (a[0]+b[0])/2, (a[1]+b[1])/2
     dx, dy = (c[0]+d[0])/2-x, (c[1]+d[1])/2-y
     start = levels[target["start_level"]] + target["start_z_offset"]
     rise = levels[target["end_level"]] + target["end_z_offset"] - start
     slope = rise / (dx*dx + dy*dy)
     return x, y, start, slope*dx, slope*dy
-
-
-def _clip_positive(points, signed_distance):
-    """Clip a convex polygon at an affine half-space in world coordinates."""
-    clipped = []
-    for a, b in zip(points, points[1:] + points[:1]):
-        da, db = signed_distance(*a), signed_distance(*b)
-        if da >= 0:
-            clipped.append(a)
-        if (da < 0 < db) or (db < 0 < da):
-            t = da / (da - db)
-            clipped.append(tuple(u + t*(v-u) for u, v in zip(a, b)))
-    return clipped
 
 
 def _projection(points):
@@ -115,8 +104,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
         face_tree = STRtree(projections)
         faces = triangles.tolist()
         world_z = [min(coords[2::3]), max(coords[2::3])]
-        # Storey copies share the source footprint and differ in level/Z extent.
-        footprint = Polygon(parts[0]["polygon"])
+        part_footprints = [Polygon(part["polygon"]) for part in parts]
+        footprint = unary_union(part_footprints)
         prepare(footprint)
         inside_footprint = covers(footprint, projections)
         bounds = box(vertices[:, 0].min(), vertices[:, 1].min(), vertices[:, 0].max(), vertices[:, 1].max())
@@ -137,12 +126,18 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
             extrusion_contacts = []
             tol = SURFACE_MATCH_TOLERANCE
             corners = list(box(*region.bounds).exterior.coords)[:-1]
-            for part in parts:
+            target_levels = ([target["start_level"], target["end_level"]] if "start_level" in target
+                             else [target["level_key"]])
+            same_level = []
+            for part, part_footprint in zip(parts, part_footprints):
                 base = heights[part["level_key"]] + part["z_offset"]
                 top = base + part["height"]
                 strip = _clip_positive(corners, lambda x, y: surface_z(x, y) - base + tol)
                 strip = _clip_positive(strip, lambda x, y: top - surface_z(x, y) + tol)
-                contact = _projection(strip).intersection(exported)
+                actual_overlap = part_footprint.intersection(region)
+                if part["level_key"] in target_levels:
+                    same_level.append(actual_overlap)
+                contact = _projection(strip).intersection(actual_overlap)
                 extrusion_contacts.append(contact)
                 extrusions.append({"key": part["key"], "level_key": part["level_key"],
                                    "world_z": [base, top], "at_reference_plane": not contact.is_empty})
@@ -197,12 +192,27 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                 reason = "extrusion_only_at_reference_plane"
             else:
                 reason = "xy_overlap_without_plane_contact"
+            plan_overlap = unary_union(same_level)
+            physical_overlap = (walking_band_projection(triangles[face_ids], surface_z).intersection(region)
+                                if in_band else Polygon())
+            side_noise = region.boundary.buffer(EXPORT_GRID_M)
+            if plan_overlap.area > AREA_EPS and plan_overlap.difference(side_noise).area <= AREA_EPS and (
+                    physical_overlap.difference(side_noise).area <= AREA_EPS):
+                overlap_class = "possible_numerical_grid_contact"
+            elif physical_overlap.area > AREA_EPS:
+                overlap_class = "physical_walking_band"
+            elif plan_overlap.area > AREA_EPS:
+                overlap_class = "exported_projection_only"
+            else:
+                overlap_class = "no_positive_area_overlap"
             rows.append({"source_global_id": parts[0]["ifc_global_id"], "target_key": target["key"],
                          "target_type": "flight" if "start_level" in target else "generated_landing",
                          "target_source_global_ids": target.get("ifc_source_global_ids") or [target.get("ifc_global_id")],
-                         "target_levels": [target["start_level"], target["end_level"]] if "start_level" in target
-                                          else [target["level_key"]],
+                         "target_levels": target_levels,
                          "xy_overlap_m2": exported.area, "extrusions": extrusions,
+                         "same_level_overlap_m2": plan_overlap.area,
+                         "source_walking_band_overlap_m2": physical_overlap.area,
+                         "overlap_class": overlap_class,
                          "source_face_at_plane_outside_exported_footprint": outside_footprint,
                          "extrusion_plane_area_outside_source_z_bracket_m2": unsupported_area if source_z else None,
                          "source_world_z": world_z,
