@@ -6,10 +6,41 @@ the single floor plate, so every stair end missed its level by 2.55 m.
 """
 from __future__ import annotations
 
+import pytest
+
 from ifc_semantic_service import area_weighted_median
 from tests.ifc_factory import Building, semantic_for
 
 H = 3.8
+
+
+@pytest.mark.parametrize("offset", [0.30, 0.60])
+def test_offset_floor_plates_supply_the_walking_datum(tmp_path, offset):
+    b = Building([0.0, H])
+    slab = [(0, 0), (10, 0), (10, 4), (0, 4)]
+    for index, storey in enumerate(b.storeys):
+        b.slab(slab, index * H + offset, storey)
+    flight = b.flight(2, 8, 1, 2, offset, H + offset, storey=b.storeys[0])
+    sem = semantic_for(b.write(tmp_path / "offset.ifc"), {flight.GlobalId: "include"})
+    assert {a["level_key"] for a in sem["areas"]} == {1, 2}
+    assert [level["z"] for level in sem["levels"]] == [0.0, H]
+    assert sem["vertical_connections"][0]["level_match"] == {"start": "exact", "end": "exact"}
+    assert sum("differs from floor-slab tops" in w for w in sem["ifc_semantic"]["warnings"]) == 2
+
+
+@pytest.mark.parametrize("nominal", [0.0, 0.60])
+def test_distinct_floor_heights_are_not_flattened_by_datum_fallback(tmp_path, nominal):
+    b = Building([0.0])
+    storey, = b.storeys
+    low = b.slab([(0, 0), (10, 0), (10, 4), (0, 4)], nominal, storey)
+    high = b.slab([(10, 0), (12, 0), (12, 4), (10, 4)],
+                  0.9 if nominal else 0.60, storey)
+    path = b.write(tmp_path / "levels.ifc")
+    sem = semantic_for(path)
+    assert [a["ifc_source_global_ids"] for a in sem["areas"]] == [[low.GlobalId]]
+    assert [r["global_id"] for r in sem["ifc_semantic"]["off_level_slabs"]] == [high.GlobalId]
+    reviewed = semantic_for(path, {high.GlobalId: "include"})
+    assert len({a["level_key"] for a in reviewed["areas"]}) == 2
 
 
 def test_area_weighted_median_prefers_large_plate():

@@ -75,9 +75,12 @@ def classify_issues(engine: Any, warnings: list[dict[str, Any]], levels, areas, 
     for warning in warnings:
         issue = dict(warning)
         wtype = warning.get('type')
-        severity = 'warning'
+        severity = warning.get('severity') or 'warning'
         rationale = None
 
+        if severity == 'error':
+            issues.append(issue)
+            continue
         if wtype == 'level_without_walkable_area':
             level_key = int(warning['level_key'])
             if level_key not in obstacle_levels and level_key not in vertical_levels:
@@ -141,13 +144,15 @@ def _validation_and_plan(engine: Any, input_path: Path):
                 a, b = issue["objects"]
                 issue["overlap_class"] = overlap_class(raw_by_key[a], wire_by_key[a], raw_by_key[b], wire_by_key[b])
                 issue["pre_grid_overlap_m2"] = raw_by_key[a].intersection(raw_by_key[b]).area
+    geometry_valid = severity_counts["error"] == 0
     issues.extend(errors)
     severity_counts["error"] += len(errors)
+    build_allowed = severity_counts["error"] == 0
 
     validation = {
-        'status': 'pass' if exported else 'fail',
-        'build_allowed': exported,
-        'geometry_valid': True,
+        'status': 'pass' if build_allowed else 'fail',
+        'build_allowed': build_allowed,
+        'geometry_valid': geometry_valid,
         'engine_version': getattr(engine, 'ENGINE_VERSION', '0.3'),
         'summary': {
             'levels': len(levels),
@@ -163,7 +168,7 @@ def _validation_and_plan(engine: Any, input_path: Path):
         'export_overlaps': overlaps,
         'object_mapping': mapping,
     }
-    return validation, (levels, wire_areas, wire_semantic, wire_obstacles, wire_vertical) if exported else None
+    return validation, (levels, wire_areas, wire_semantic, wire_obstacles, wire_vertical) if build_allowed else None
 
 
 def validate_geometry(engine: Any, input_path: Path) -> dict[str, Any]:

@@ -608,17 +608,28 @@ def build_semantic_model(
     # Storey Elevation stays the output level z (regression-stable); the datum
     # is used to classify landings and to snap stair ends.
     floor_tops_by_level: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    unfiltered_tops_by_level: dict[int, list[tuple[float, float]]] = defaultdict(list)
     for cand in slab_candidates:
         key = cand["level_key"]
-        if (not cand["is_landing"] and key is not None
-                and abs(cand["top_z"] - level_z_by_key[key]) <= OFF_LEVEL_MERGE_MAX):
-            area = sum(c.area for c in cand["components"])
-            floor_tops_by_level[key].append((cand["top_z"], area))
+        if cand["is_landing"] or key is None:
+            continue
+        top = cand["top_z"]
+        measurement = (top, sum(c.area for c in cand["components"]))
+        if abs(top - level_z_by_key[key]) <= OFF_LEVEL_MERGE_MAX:
+            floor_tops_by_level[key].append(measurement)
+        # An independently handled floor must not become the storey's datum
+        # merely because the storey has no tessellated floor near its nominal Z.
+        if not cand["recovery"] and selection_overrides.get(cand["guid"]) != "include":
+            unfiltered_tops_by_level[key].append(measurement)
 
     level_datum_by_key: dict[int, float] = {}
+    fallback_datum_keys: set[int] = set()
     for level in levels:
         key = int(level["key"])
-        tops = sorted(floor_tops_by_level.get(key, []))
+        tops = floor_tops_by_level.get(key) or unfiltered_tops_by_level.get(key)
+        if tops and key not in floor_tops_by_level:
+            floor_tops_by_level[key] = tops
+            fallback_datum_keys.add(key)
         if tops:
             datum = area_weighted_median(tops)
             shift = datum - level_z_by_key[key]
@@ -641,7 +652,8 @@ def build_semantic_model(
         # Recovered floors keep their source elevation through area placement.
         # Existing tessellated floors keep the established storey datum policy.
         references = level_z_by_key if cand["recovery"] else level_datum_by_key
-        offset_limit = PHYSICAL_LEVEL_TOLERANCE if cand["recovery"] else OFF_LEVEL_MERGE_MAX
+        offset_limit = (PHYSICAL_LEVEL_TOLERANCE if cand["recovery"] or level_key in fallback_datum_keys
+                        else OFF_LEVEL_MERGE_MAX)
         datum = references.get(level_key)
         explicit = selection_overrides.get(cand["guid"]) == "include"
         if cand["is_landing"] or explicit or datum is None or abs(cand["top_z"] - datum) > offset_limit:

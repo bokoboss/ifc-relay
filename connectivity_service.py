@@ -82,6 +82,15 @@ def _number(rec: dict[str, Any], defaults: dict[str, Any], key: str, default_key
     return float(fallback)
 
 
+def corridor_identity(flight: dict[str, Any]) -> str | None:
+    if not (flight.get("corridor_count", 0) > 1 or flight.get("corridor_index", 0) > 1):
+        return None
+    if flight.get("stair_output_identity"):
+        return flight["stair_output_identity"]
+    guid, index = flight.get("ifc_global_id"), flight.get("corridor_index")
+    return f"{guid}:{index}" if guid and index else f"corridor-output:{flight['key']}"
+
+
 def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
     levels = {int(l["key"]): l for l in model.get("levels", [])}
     blockers: dict[int, list[Any]] = {}
@@ -171,7 +180,7 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         a, b = hits
         if not a or not b:
             dangling.append({"key": vc.get("key"), "ifc_global_id": vc.get("ifc_global_id"),
-                             **({"stair_output_identity": vc["stair_output_identity"]} if vc.get("corridor_count", 0) > 1 else {}),
+                             **({"stair_output_identity": identity} if (identity := corridor_identity(vc)) else {}),
                              "start_level": vc["start_level"], "end_level": vc["end_level"],
                              "bottom_connected": bool(a), "top_connected": bool(b),
                              "reasons": reasons})

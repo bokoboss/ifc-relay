@@ -21,7 +21,7 @@ import json
 import re
 from typing import Any
 
-from connectivity_service import _footprint
+from connectivity_service import _footprint, corridor_identity
 
 # Share of an obstacle's footprint outside its level's walkable area above which
 # the obstacle is treated as standing where that level has no floor.
@@ -119,11 +119,9 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
             items.append(_item("engine_errors", "block", err_ids or ["build_not_allowed"], "Geometry Engine พบข้อผิดพลาด",
                                "Engine สร้างไฟล์จากโมเดลนี้ไม่ได้ · ดูรายการด้านล่าง", count=max(errors, 1)))
 
-    def flight_identity(key):
-        flight = vc_by_key.get(int(key), {})
-        if flight.get("corridor_count", 0) > 1:
-            return flight["stair_output_identity"]
-        return flight.get("ifc_global_id") or key
+    def flight_identity(key, fallback=None):
+        flight = vc_by_key.get(int(key), {}) if key is not None else {}
+        return corridor_identity(flight) or flight.get("ifc_global_id") or fallback or key
 
     overlap_rows = (validation or {}).get("export_overlaps", [])
     physical = [row for row in overlap_rows if row["classification"].startswith("physical_overlap")
@@ -142,7 +140,7 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
         items.append(_item("readback_failed", "check", ["readback_failed"], "ตรวจไฟล์ที่เปิดกลับใน Vissim",
                            "ค่าที่อ่านกลับยังไม่ยืนยันตรงกับรายงาน ดูรายละเอียดในผลตรวจไฟล์"))
     reported = [r for r in (validation or {}).get("vissim_diagnostics", [])
-                if r["severity"] in {"error", "critical error", "fatal error"}
+                if r.get("severity", "unknown") in {"error", "critical error", "fatal error", "unknown"}
                 or r["kind"] in {"obstacle_stair_collision", "missing_walkable_ground", "accessibility"}]
     if reported:
         items.append(_item("viswalk_logged_issues", "check", [f"{r.get('file', '')}:{r['line']}:{r['kind']}" for r in reported],
@@ -162,7 +160,7 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
         items.append(_item("connectivity_failed", "check", [str(reason)], "ตรวจการเชื่อมต่อไม่สำเร็จ",
                            f"แอปวิเคราะห์ทางเดินไม่ได้ ({reason}) · ไม่กระทบไฟล์ · ตรวจทางเดินใน Viswalk เอง"))
         con = {}
-    loose = [f"{d.get('stair_output_identity') or d.get('ifc_global_id') or d.get('key')}:"
+    loose = [f"{d.get('stair_output_identity') or flight_identity(d.get('key'), d.get('ifc_global_id'))}:"
              f"{'bottom' if not d.get('bottom_connected') else 'top'}"
              for d in con.get("stairs_not_linked", [])]
     if loose:

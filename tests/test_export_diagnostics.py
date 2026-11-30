@@ -165,3 +165,44 @@ def test_readiness_keeps_physical_conflicts_and_endpoints_visible_without_blocki
     assert gate["passed"] and checks["export_ready"] and checks["readback_verified"]
     assert not checks["initialization_ready"] and not checks["simulation_verified"]
     assert "stair_endpoint_review" in gate["to_check"] and "physical_export_overlap" in gate["to_check"]
+
+
+def test_unknown_viswalk_severity_requires_review():
+    from gate_service import evaluate_gate
+    from vissim_diagnostics import parse_log
+
+    validation = {"build_allowed": True, "readback": {"passed": True},
+                  "vissim_diagnostics": parse_log("Unexpected severity\tUnclassified message")}
+    gate = evaluate_gate({"ifc_semantic": {"connectivity": {"zones": []}}}, validation)
+    assert "viswalk_logged_issues" in gate["to_check"]
+    assert not gate["verification"]["initialization_ready"]
+
+
+def test_missing_corridor_identities_stay_distinct_in_connectivity_and_gate():
+    from connectivity_service import analyze_connectivity
+    from gate_service import evaluate_gate
+
+    flights = [{"key": key, "ifc_global_id": "flight", "corridor_count": 2, "corridor_index": index,
+                "start_level": 1, "end_level": 2, "polygon": [[0, 0], [0, 1], [2, 1], [2, 0]]}
+               for index, key in enumerate((12, 13), 1)]
+    sem = {"levels": [{"key": k, "z": k} for k in (1, 2)], "vertical_connections": flights}
+    sem["ifc_semantic"] = {"connectivity": analyze_connectivity(sem)}
+    validation = {"build_allowed": True, "issues": [
+        {"type": "vertical_connection_not_on_start_area", "key": v["key"]} for v in flights]}
+    items = {i["id"]: i for i in evaluate_gate(sem, validation)["items"]}
+    assert items["ramp_not_on_area"]["identities"] == ["flight:1:start", "flight:2:start"]
+    assert items["stairs_not_linked"]["identities"] == ["flight:1:bottom", "flight:2:bottom"]
+
+
+def test_engine_error_severity_blocks_export_even_with_valid_polygons(tmp_path, monkeypatch):
+    from tests.test_engine_rectangles import _engine
+    from vissim_build_adapter import _validation_and_plan
+
+    engine = _engine()
+    path = tmp_path / "semantic.json"
+    path.write_text('{"levels":[{"key":1,"z":0}]}', encoding="utf-8")
+    monkeypatch.setattr(engine, "validate_model", lambda *_: [{"type": "engine_error", "severity": "error"}])
+    report, plan = _validation_and_plan(engine, path)
+    assert report["severity_counts"]["error"] == 1
+    assert report["export_topology"]["passed"] and not report["geometry_valid"]
+    assert report["status"] == "fail" and not report["build_allowed"] and plan is None

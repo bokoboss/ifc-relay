@@ -86,9 +86,11 @@ def test_curved_profile_recovers_world_geometry_and_keeps_openings(tmp_path):
     assert not any(d["code"] == "mesh_failed" for d in sem["ifc_semantic"]["diagnostics"])
 
 
-def test_physical_floor_routes_barriers_while_walkability_is_in_review(tmp_path):
+@pytest.mark.parametrize("nominal_floor", [True, False])
+def test_physical_floor_routes_barriers_while_walkability_is_in_review(tmp_path, nominal_floor):
     b = Building([0.0, 4.0])
-    b.slab([(0, 0), (25, 0), (25, 30), (0, 30)], 4.0, b.storeys[1])
+    if nominal_floor:
+        b.slab([(0, 0), (25, 0), (25, 30), (0, 30)], 4.0, b.storeys[1])
     slab = curved_slab(b, b.storeys[1])
     # The plane is established from the slab. Barriers at its exact elevation
     # can belong to it even beyond the recovered slab's plan extent.
