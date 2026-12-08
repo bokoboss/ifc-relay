@@ -167,6 +167,45 @@ def test_readiness_keeps_physical_conflicts_and_endpoints_visible_without_blocki
     assert "stair_endpoint_review" in gate["to_check"] and "physical_export_overlap" in gate["to_check"]
 
 
+def test_source_railing_blocks_initialization_independently_of_draft_export():
+    from gate_service import evaluate_gate
+
+    row = {"source_global_id": "rail", "target_type": "flight", "target_key": 12,
+           "overlap_class": "physical_walking_band", "disposition": "acknowledged"}
+    sem = {"ifc_semantic": {"connectivity": {"zones": 2}, "railing_interference": [row]}}
+    validation = {"geometry_valid": True, "build_allowed": True, "readback": {"passed": True}}
+    gate = evaluate_gate(sem, validation)
+    assert gate["verification"]["export_ready"]
+    assert gate["verification"]["readback_verified"]
+    assert not gate["verification"]["initialization_ready"]
+    assert "physical_railing_interference" in gate["verification"]["initialization_blockers"]
+    assert not gate["verification"]["simulation_verified"]
+
+    for classification in ("exported_projection_only", "possible_numerical_grid_contact"):
+        row["overlap_class"] = classification
+        gate = evaluate_gate(sem, validation)
+        assert "railing_interference" in gate["to_check"]
+        assert gate["verification"]["initialization_ready"]
+
+
+def test_source_issue_identity_survives_semantic_key_reallocation():
+    from gate_service import evaluate_gate
+
+    railing = {"source_global_id": "rail", "target_type": "flight", "target_key": 91,
+               "target_source_global_ids": ["flight"], "overlap_class": "physical_walking_band"}
+    flight = {"ifc_global_id": "flight", "key": 91}
+    diagnostics = [{"code": "stair_endpoint_unresolved", "end": "start", "ids": ["flight"], "reason": "no_support"}]
+    model = {"vertical_connections": [flight], "ifc_semantic": {
+        "connectivity": {"zones": 1}, "diagnostics": diagnostics, "railing_interference": [railing],
+    }}
+    first = {item["id"]: item for item in evaluate_gate(model, None)["items"]}
+    railing["target_key"] = flight["key"] = 192
+    second = {item["id"]: item for item in evaluate_gate(model, None)["items"]}
+    for code in ("physical_railing_interference", "stair_endpoint_review"):
+        assert first[code]["targets"][0]["id"] == second[code]["targets"][0]["id"]
+        assert first[code]["fingerprint"] == second[code]["fingerprint"]
+
+
 def test_unknown_viswalk_severity_requires_review():
     from gate_service import evaluate_gate
     from vissim_diagnostics import parse_log

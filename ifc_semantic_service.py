@@ -263,6 +263,8 @@ def build_semantic_model(
     geometry_payload: dict[str, Any],
     selection_overrides: dict[str, str] | None = None,
     manual_edits: list[dict[str, Any]] | None = None,
+    *,
+    source_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Convert reviewed IFC geometry to Geometry Engine v0.3 input.
 
@@ -1147,10 +1149,14 @@ def build_semantic_model(
 
     # Engineer's manual plan edits (added floor / obstacles / passages).
     from manual_edits import apply_manual_edits, edit_revision, edit_shape_type, polygon_fingerprint
+    from engineering_edits import AreaEvidence, is_engineering, update_issue_outcomes
     manual_status: dict[str, dict[str, Any]] = {}
     exit_anchors: list[dict[str, Any]] = []
+    legacy_edits = [edit for edit in manual_edits or [] if not is_engineering(edit)]
+    engineering_edits = sorted((edit for edit in manual_edits or [] if is_engineering(edit)),
+                               key=lambda edit: (edit.get("issue_id", ""), edit["uid"]))
     manual_applied = apply_manual_edits(
-        manual_edits or [], areas=areas, walls=walls, obstacles=obstacles,
+        legacy_edits, areas=areas, walls=walls, obstacles=obstacles,
         level_z={int(lv["key"]): float(lv["z"]) for lv in levels}, warnings=warnings,
         status=manual_status, anchors=exit_anchors,
     )
@@ -1160,6 +1166,8 @@ def build_semantic_model(
             f"{manual_applied['passage']} passage (engineer-drawn, not from the IFC)."
         )
 
+    area_evidence = AreaEvidence(levels, areas, walls, columns, obstacles, exit_anchors, MODEL_DEFAULTS)
+    engineering_outcomes = area_evidence.apply(engineering_edits, source_sha256, areas=areas, warnings=warnings)
     trim_ramp_end_overlaps(vertical_connections, areas, obstacles)
     from stair_treatments import refine_stairs, stair_source_mapping
     vertical_connections, obstacles = refine_stairs(
@@ -1204,6 +1212,8 @@ def build_semantic_model(
 
     # Pedestrian connectivity (graph of free walking space + stairs). Diagnostic only.
     from connectivity_service import analyze_connectivity, connectivity_warnings
+    zone_geometries: list = []
+    engineering_issues: list = []
     try:
         connectivity = analyze_connectivity({
             # The defaults the Geometry Engine will apply to records without their own
@@ -1213,13 +1223,16 @@ def build_semantic_model(
             "areas": areas, "walls": walls, "columns": columns, "obstacles": obstacles,
             "vertical_connections": vertical_connections,
             "anchors": exit_anchors,
-        })
+        }, zones_out=zone_geometries)
         warnings.extend(connectivity_warnings(connectivity))
         for aid, hits in (connectivity.get("anchors") or {}).items():
             if aid in manual_status:
                 manual_status[aid]["zones_touched"] = hits
     except Exception as exc:  # noqa: BLE001 - never block conversion on a diagnostic
         connectivity = {"error": f"{type(exc).__name__}: {exc}"}
+    if not connectivity.get("error"):
+        engineering_issues = area_evidence.issues(zone_geometries)
+        update_issue_outcomes(engineering_edits, engineering_outcomes, zone_geometries)
 
     # ---------------------------------------------------------
     # Summary / audit metadata
@@ -1319,7 +1332,7 @@ def build_semantic_model(
                                                    and not connectivity.get("isolated_zones"),
                              "viswalk_verified": False},
             "connectivity": connectivity,
-            "manual_edits": list(manual_edits or []),
+            "manual_edits": legacy_edits,
             # Immutable record of inputs actually used by this semantic generation.
             # Keeping both UID and normalized geometry prevents a revised E1 from
             # inheriting the old E1's 'applied' review status after PATCH.
@@ -1331,10 +1344,13 @@ def build_semantic_model(
                     "shape_type": edit_shape_type(e),
                     "polygon_fingerprint": polygon_fingerprint(e.get("polygon")),
                 }
-                for e in manual_edits or []
+                for e in legacy_edits
             ],
             "manual_edits_applied": manual_applied,
             "manual_edits_status": manual_status,
+            "engineering_edits": engineering_edits,
+            "engineering_edit_outcomes": engineering_outcomes,
+            "engineering_issues": engineering_issues,
             "door_logic": {
                 "source_doors": source_door_count,
                 "included_doors": included_door_count,
@@ -1378,7 +1394,8 @@ def build_semantic_to_file(path: Path, output_path: Path, overrides: dict[str, s
     from ifc_geometry_service import extract_ifc_geometry
 
     geometry = extract_ifc_geometry(path, cache_path=geometry_cache_path, **geometry_kwargs)
-    model = build_semantic_model(path, geometry, overrides, manual_edits or [])
+    model = build_semantic_model(path, geometry, overrides, manual_edits or [],
+                                 source_sha256=geometry_kwargs.get("source_sha256"))
     write_semantic_model(output_path, model)
     info = model["ifc_semantic"]
     return {"summary": info["summary"], "warnings": info["warnings"],

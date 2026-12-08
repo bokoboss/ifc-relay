@@ -91,8 +91,7 @@ def corridor_identity(flight: dict[str, Any]) -> str | None:
     return f"{guid}:{index}" if guid and index else f"corridor-output:{flight['key']}"
 
 
-def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
-    levels = {int(l["key"]): l for l in model.get("levels", [])}
+def walking_blockers(model: dict[str, Any]) -> dict[int, list[Any]]:
     blockers: dict[int, list[Any]] = {}
     defaults = model.get("defaults") or {}
     for key, height_key, fallback in (("walls", "wall_height", 3.), ("columns", "column_height", 3.),
@@ -106,7 +105,12 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
             geom = _footprint(rec)
             if geom is not None and not geom.is_empty:
                 blockers.setdefault(int(rec["level_key"]), []).append(geom)
+    return blockers
 
+
+def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None) -> dict[str, Any]:
+    levels = {int(l["key"]): l for l in model.get("levels", [])}
+    blockers = walking_blockers(model)
     endpoint_probes: dict[int, list[Any]] = {}
     for vc in model.get("vertical_connections", []):
         for end, geom in zip(("start", "end"), _ends(vc)):
@@ -211,6 +215,9 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         basis = "largest"
         main = ranked[0] if ranked else []
         unreached = ranked[1:]
+    if zones_out is not None:
+        reached = set(main)
+        zones_out.extend((node["level_key"], node["geom"], i in reached) for i, node in enumerate(nodes))
     isolated = []
     for group in unreached:
         for i in group:

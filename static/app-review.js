@@ -9,6 +9,51 @@ const GUID_RX = /^[0-9A-Za-z_$]{22}$/;
 const ZONE_RX = /^L(-?\d+)@(-?[\d.]+),(-?[\d.]+)~([\d.]+)$/;
 const END_TH = { start: 'ปลายล่าง', end: 'ปลายบน', bottom: 'ปลายล่าง', top: 'ปลายบน' };
 const ITEMS_SHOWN = 60;
+let activeEngineeringIssue = null;
+
+function renderEngineeringInspector() {
+  const panel = document.getElementById('engineeringIssueInspector');
+  const issue = activeEngineeringIssue;
+  panel.classList.toggle('hidden', !issue);
+  panel.replaceChildren();
+  if (!issue) return;
+  const title = document.createElement('strong');
+  title.textContent = 'พื้นที่เดินที่ไปไม่ถึง';
+  const details = document.createElement('p');
+  details.textContent = `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`;
+  panel.append(title, details);
+  const sources = document.createElement('small');
+  sources.textContent = (issue.target.source_global_ids || []).join(', ');
+  if (sources.textContent) panel.append(sources);
+  const edit = lastEdits.find(item => item.issue_id === issue.id);
+  if (edit) {
+    const applied = document.createElement('p');
+    const status = edit.review?.state || 'pending';
+    applied.textContent = `วิศวกร · ${EDIT_REVIEW_TH[status] || status} · ${engineeringIssueStatus(edit)}`;
+    panel.append(applied);
+  }
+}
+
+function inspectEngineeringIssue(issue) {
+  activeEngineeringIssue = issue;
+  document.getElementById('emptyInspector').classList.add('hidden');
+  document.getElementById('inspectorContent').classList.add('hidden');
+  document.getElementById('selectedName').textContent = 'ตรวจพื้นที่เดิน';
+  document.getElementById('explorerSection').classList.remove('inspector-dismissed');
+  renderEngineeringInspector();
+  focusIdentity({ kind: 'zone', level: issue.level_key, x: issue.point[0], y: issue.point[1],
+    radius: Math.min(10, Math.max(2, Math.sqrt(issue.area_m2))) });
+}
+
+function clearEngineeringInspector() {
+  activeEngineeringIssue = null;
+  renderEngineeringInspector();
+}
+
+function engineeringIssueStatus(edit) {
+  return { resolved: 'เชื่อมต่อแล้ว', open: 'ปัญหายังเปิดอยู่',
+    unverified: 'ยังไม่ยืนยันการเชื่อมต่อ' }[edit.review?.issue_state || 'unverified'];
+}
 const ENGINE_ISSUE_TH = {
   obstacle_outside_walkable: 'สิ่งกีดขวางอยู่นอกพื้นที่เดิน',
   obstacle_overlap: 'สิ่งกีดขวางซ้อนกัน',
@@ -92,6 +137,10 @@ function renderGate(gate) {
   const open = new Set([...root.querySelectorAll('details[open]')].map(d => d.dataset.item));
   root.innerHTML = '';
   if (!gate) return;
+  const currentIssue = gate.items.flatMap(item => item.targets || [])
+    .find(issue => issue.id === activeEngineeringIssue?.id);
+  if (currentIssue) activeEngineeringIssue = currentIssue;
+  renderEngineeringInspector();
   const order = { block: 0, check: 1, info: 2 };
   for (const item of [...gate.items].sort((a, b) => order[a.policy] - order[b.policy])) {
     const row = document.createElement('details');
@@ -126,13 +175,18 @@ function renderGate(gate) {
       if (!row.open || row.querySelector('.gate-items')) return;
       const list = document.createElement('ul');
       list.className = 'gate-items';
-      const ids = item.identities || [];
-      for (const id of ids.slice(0, ITEMS_SHOWN)) {
-        const target = describeIdentity(id);
+      const targets = item.targets || (item.identities || []).map(describeIdentity);
+      for (const target of targets.slice(0, ITEMS_SHOWN)) {
         const li = document.createElement('li');
+        const issue = target.kind === 'isolated_zone' ? target : null;
+        if (issue) {
+          li.dataset.issueId = issue.id;
+          li.classList.toggle('current', activeEngineeringIssue?.id === issue.id);
+        }
         const label = document.createElement('span');
         label.className = target.kind === 'source' ? 'gate-item-label mono' : 'gate-item-label';
-        label.textContent = target.label;
+        label.textContent = issue ? `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`
+          : [END_TH[target.end], target.label].filter(Boolean).join(' · ');
         li.appendChild(label);
         if (target.kind !== 'none') {
           const go = document.createElement('button');
@@ -142,20 +196,36 @@ function renderGate(gate) {
           go.addEventListener('click', () => {
             root.querySelectorAll('.gate-items li.current').forEach(n => n.classList.remove('current'));
             li.classList.add('current');
-            focusIdentity(target);
+            if (issue) inspectEngineeringIssue(issue);
+            else focusIdentity(target);
           });
           li.appendChild(go);
         }
+        if (issue?.editable) {
+          const correct = document.createElement('button');
+          correct.type = 'button';
+          correct.className = 'gate-locate engineering-correct';
+          correct.textContent = 'เพิ่มพื้นที่เดิน';
+          correct.disabled = lastEdits.some(edit => edit.issue_id === issue.id);
+          correct.addEventListener('click', () => {
+            root.querySelectorAll('.gate-items li.current').forEach(el => el.classList.remove('current'));
+            li.classList.add('current');
+            dock.setOpen(false);
+            inspectEngineeringIssue(issue);
+            startIssueAreaEdit(issue, gate);
+          });
+          li.appendChild(correct);
+        }
         list.appendChild(li);
       }
-      const more = item.count - Math.min(ids.length, ITEMS_SHOWN);
+      const more = item.count - Math.min(targets.length, ITEMS_SHOWN);
       if (more > 0) {
         const li = document.createElement('li');
         li.className = 'gate-items-more';
         li.textContent = `และอีก ${more} รายการ · ครบทุกรายการใน checklist ที่ได้ตอนสร้างไฟล์`;
         list.appendChild(li);
       }
-      if (!ids.length) {
+      if (!targets.length) {
         const li = document.createElement('li');
         li.className = 'gate-items-more';
         li.textContent = 'รายการนี้ไม่มีตำแหน่งในโมเดลให้ชี้';
@@ -169,10 +239,12 @@ function renderGate(gate) {
   summary.className = `gate-summary ${gate.passed ? 'ok' : 'warn'}`;
   summary.textContent = !gate.passed
     ? `สร้างไฟล์ไม่ได้ · Geometry Engine สร้างไฟล์จากโมเดลนี้ไม่ได้ (${gate.blocked.length} รายการ)`
-    : gate.to_check.length
+    : gate.verification?.export_ready !== true
+      ? 'ตรวจ Geometry เพื่อยืนยันความพร้อมสร้างไฟล์'
+      : gate.to_check.length
       ? `สร้างไฟล์ได้ · มี ${gate.to_check.length} เรื่องที่ต้องตรวจ/แก้ใน Viswalk (บันทึกเป็น checklist ข้างไฟล์ .inpx)`
       : 'สร้างไฟล์ได้ · ยังต้องตรวจผลใน Viswalk ก่อนใช้งาน';
-  buildViswalkBtn.disabled = !gate.passed || validationBusy || buildBusy;
+  buildViswalkBtn.disabled = gate.verification?.export_ready !== true || validationBusy || buildBusy;
 }
 
 function renderValidation(result) {
@@ -279,7 +351,7 @@ validateBtn.addEventListener('click', async () => {
     renderValidation(result);
     const gate = await refreshGate();
     dock.select((result.severity_counts?.error || 0) ? 'build' : 'checks');
-    buildViswalkBtn.disabled = !(gate && gate.passed);
+    buildViswalkBtn.disabled = gate?.verification?.export_ready !== true;
     const c = result.severity_counts || {};
     // "Engine passed" is not "model verified" (UX-01): say which one this is.
     setMessage((c.error || 0)

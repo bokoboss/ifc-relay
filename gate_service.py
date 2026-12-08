@@ -27,7 +27,7 @@ from connectivity_service import _footprint, corridor_identity
 # the obstacle is treated as standing where that level has no floor.
 NO_FLOOR_SHARE = 0.9
 
-POLICY_VERSION = "a4.3"
+POLICY_VERSION = "a5.1"
 
 def fingerprint(item_id: str, identities: list[str]) -> str:
     payload = json.dumps([POLICY_VERSION, item_id, sorted(identities)], ensure_ascii=False)
@@ -72,11 +72,24 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
                            "วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ",
                            "ระบบข้ามการวินิจฉัยราว ไม่ได้แปลว่าไม่มีราวทับ · ตรวจราวบนแปลนและใน IFC ก่อนยืนยัน"))
     railings = info.get("railing_interference", [])
-    if railings:
-        rail_refs = [f"{r['source_global_id']}:{r['target_type']}:{r['target_key']}" for r in railings]
-        items.append(_item("railing_interference", "check", rail_refs, "ตรวจราวที่ทับแนวบันไดหรือชานพัก",
+    for physical, item_id in ((True, "physical_railing_interference"), (False, "railing_interference")):
+        rows = [r for r in railings if (r.get("overlap_class") == "physical_walking_band") == physical]
+        if not rows:
+            continue
+        targets = []
+        for row in rows:
+            guid = row["source_global_id"]
+            affected = sorted(g for g in row.get("target_source_global_ids", []) if g)
+            identity = f"railing:{guid}:{row['target_type']}:{','.join(affected)}" if guid and affected else None
+            targets.append({"id": identity, "kind": "source" if guid else "none", "guid": guid,
+                            "label": " · ".join([guid or "ราว", *affected]),
+                            "affected_source_ids": affected, "output_key": row["target_key"]})
+        rail_refs = [t["id"] or f"{t['guid']}:{t['output_key']}" for t in targets]
+        item = _item(item_id, "check", rail_refs, "ราวกีดขวางทางเดินจริง" if physical else "ตรวจราวที่ทับแนวบันไดหรือชานพัก",
                            "เทียบผิว IFC กับรูปทรง obstacle และระดับทางเดินก่อนยืนยันช่องเดินจริง",
-                           count=len(rail_refs)))
+                           count=len(rail_refs))
+        item["targets"] = targets[:200]
+        items.append(item)
     if ledger:
         counts = info.get("summary", {})
         items.append(_item("landing_inventory", "info", [str(e["source_global_id"] or e["source_entity_id"]) for e in ledger],
@@ -88,11 +101,23 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
         if unresolved:
             items.append(_item("landing_review", "check", unresolved, "ชานพักที่ยังไม่มีผลลัพธ์ครบ",
                                "ตรวจ Source-to-Output Ledger · ไม่สร้างพื้นจากช่องว่างหรือเดาระดับ"))
-    unsupported = [f"{i}:{d.get('end')}:{d.get('reason')}" for d in info.get("diagnostics", [])
-                   if d.get("code") == "stair_endpoint_unresolved" for i in d.get("ids", [])]
+    unsupported = [(str(source), d.get("end"), d.get("reason")) for d in info.get("diagnostics", [])
+                   if d.get("code") == "stair_endpoint_unresolved" for source in d.get("ids", [])]
     if unsupported:
-        items.append(_item("stair_endpoint_review", "check", unsupported, "ปลายบันไดที่ไม่มีหลักฐานพื้นที่รองรับ",
-                           "อ้างระดับด้วย offset เพื่อเก็บ Geometry เท่านั้น · ไม่รับรองว่ามีทางเชื่อม"))
+        item = _item("stair_endpoint_review", "check", [f"{guid}:{end}:{reason}" for guid, end, reason in unsupported],
+                     "ปลายบันไดที่ไม่มีหลักฐานพื้นที่รองรับ",
+                     "อ้างระดับด้วย offset เพื่อเก็บ Geometry เท่านั้น · ไม่รับรองว่ามีทางเชื่อม")
+        flights = {flight["ifc_global_id"]: flight for flight in vcs
+                   if flight.get("ifc_global_id") and flight.get("corridor_index", 1) == 1}
+        item["targets"] = []
+        for guid, end, reason in unsupported[:200]:
+            flight = flights.get(guid)
+            if flight is None:
+                item["targets"].append({"kind": "none", "label": f"{guid} · {end} · {reason}"})
+                continue
+            item["targets"].append({"id": f"endpoint:{guid}:{end}", "kind": "source",
+                                    "guid": guid, "end": end, "reason": reason, "label": f"{guid} · {reason}"})
+        items.append(item)
 
     pending = [str(u["global_id"]) for u in (stair_overview or {}).get("units", [])
                if u.get("state") == "review" and u.get("global_id")]
@@ -177,6 +202,11 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
                            f"พื้นที่ที่เดินไปไม่ถึง ({con.get('isolated_area_m2', 0):.1f} ตร.ม.)",
                            "พื้นที่สีแดงใน 3D · วัดจากโครงข่ายใหญ่ที่สุด (ยังไม่ได้กำหนดทางออก) · "
                            "ประตู/ช่องเปิดหรือบันไดที่ขาด หรือเป็นห้องปิด/ช่องท่อ"))
+    if zones and info.get("engineering_issues"):
+        items[-1]["targets"] = [
+            {**issue, "target": {"source_global_ids": issue["target"]["source_global_ids"]}}
+            for issue in info["engineering_issues"][:200]
+        ]
 
     review_dir = [str(v.get("ifc_global_id") or v.get("key")) for v in vcs if v.get("direction_status") == "needs_review"]
     if review_dir:
@@ -303,7 +333,7 @@ def evaluate_gate(semantic: dict[str, Any], validation: dict[str, Any] | None,
     connectivity_valid = (not con.get("error") and not con.get("stairs_not_linked") and not con.get("isolated_zones")
                           if isinstance(con, dict) and "zones" in con else None)
     readiness_checks = {"stair_endpoint_review", "physical_export_overlap", "export_boundary_contact",
-                        "viswalk_logged_issues", "railing_diagnostic_failed", "landing_review",
+                        "viswalk_logged_issues", "railing_diagnostic_failed", "physical_railing_interference", "landing_review",
                         "stair_review_pending", "stairs_not_linked", "ramp_not_on_area",
                         "missing_vertical_connection", "connectivity_failed"}
     initialization_blockers = sorted(readiness_checks.intersection(to_check))

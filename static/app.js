@@ -386,7 +386,7 @@ function setExportReady(ready) {
   validateBtn.disabled = !ready;
   exportEngineBtn.disabled = !ready;
   // Build is refused only when the Engine cannot build the model.
-  buildViswalkBtn.disabled = !ready || !(currentGate && currentGate.passed);
+  buildViswalkBtn.disabled = !ready || currentGate?.verification?.export_ready !== true;
   if (!ready) {
     currentGate = null;
     document.getElementById('gateSection')?.classList.add('hidden');
@@ -597,7 +597,8 @@ async function decidePendingImport(pending) {
     `การเปรียบเทียบ IFC: ${labels[identity.status] || identity.status}`;
   document.getElementById('importConfirmSpatial').textContent =
     `${(identity.reasons || []).join(' · ') || 'ตรวจหน่วยและระบบพิกัดเท่าที่ IFC ระบุ'} · ` +
-    'ระบบจะไม่ย้ายหรือแปลงพิกัดรูปทรงให้อัตโนมัติ';
+    'ระบบจะไม่ย้ายหรือแปลงพิกัดรูปทรงให้อัตโนมัติ' +
+    (pending.engineering_edit_count ? ' · ผลแก้ไขจากรายการตรวจใช้ต่อเมื่อพิกัดและหลักฐานตรงกัน' : '');
 
   const carry = document.getElementById('importConfirmCarry');
   const risk = document.getElementById('importConfirmRisk');
@@ -666,6 +667,9 @@ async function openSelectedFile() {
         setMessage('ยกเลิกการเปิดไฟล์ใหม่ · โครงการเดิมยังอยู่');
         return;
       }
+      resetPlanEditHistory();
+      clearEngineeringInspector();
+      renderEdits([]);
     }
     geometryLoadSeq += 1; // Only invalidate the existing viewer after confirmation.
     document.getElementById('fileMeta').textContent =

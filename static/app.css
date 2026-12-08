@@ -420,7 +420,13 @@ a.link-btn {display:inline-flex;align-items:center;}
 .edit-review {padding:0 8px;border-radius:var(--r-sm);font-size:12px;line-height:20px;white-space:nowrap;background:var(--info-soft);color:var(--info);}
 .edit-review-applied {background:var(--success-soft);color:var(--success);}
 .edit-review-rebound,.edit-review-no_effect,.edit-review-pending {background:var(--warning-soft);color:var(--warning);}
-.edit-review-skipped {background:var(--danger-soft);color:var(--danger);}
+.edit-review-skipped,.edit-review-stale,.edit-review-conflict {background:var(--danger-soft);color:var(--danger);}
+.plan-confirm.engineering {flex-wrap:wrap;width:min(29rem,100%);}
+.engineering-confirmation {display:grid;gap:4px;min-width:0;border:0;padding:0;margin:0;flex-basis:100%;}
+.engineering-confirmation label {display:grid;grid-template-columns:9em minmax(8em,1fr);align-items:center;gap:8px;}
+.engineering-confirmation input {width:100%;min-width:0;}
+#engineeringError {color:var(--danger);margin:0;}
+[data-issue-id].current {outline:1px solid var(--info);}
 .edit-review-detail {flex-basis:100%;padding-left:118px;font-size:12px;color:var(--text-muted);}
 
 /* B5: explicit, reversible conversion is located on Manual Edit rows only.
@@ -516,7 +522,7 @@ th {position:sticky;top:0;background:var(--surface-1);font-weight:600;color:var(
     display:none;position:absolute;z-index:20;right:10px;top:48px;bottom:10px;width:min(320px,48%);
     border:1px solid var(--divider-strong) !important;border-radius:var(--r-lg);box-shadow:var(--shadow-float);
   }
-  .explorer-layout:has(#inspectorContent:not(.hidden)):not(.inspector-dismissed) .inspector-panel {display:block;}
+  .explorer-layout:has(:is(#inspectorContent,#engineeringIssueInspector):not(.hidden)):not(.inspector-dismissed) .inspector-panel {display:block;}
   .inspector-close {display:block;}
   .semantic-status-grid {grid-template-columns:1fr;}
   .large-load-grid {grid-template-columns:1fr 1fr;}

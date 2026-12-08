@@ -6,7 +6,7 @@
   <title>IFC Relay — IFC → INPX Model Builder</title>
   <meta name="theme-color" content="#14242c" />
   <link rel="preload" href="/static/fonts/ibm-plex-sans-thai-thai-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/static/app.css?v=11" />
+  <link rel="stylesheet" href="/static/app.css?v=12" />
 </head>
 <body>
   <svg class="hidden" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -211,6 +211,13 @@
               </div>
               <div id="planConfirm" class="plan-confirm hidden">
                 <span id="planConfirmText"></span>
+                <fieldset id="engineeringConfirmation" class="engineering-confirmation hidden">
+                  <legend>ยืนยันการแก้ไขจากรายการตรวจ</legend>
+                  <label>ผู้ยืนยัน <input id="engineeringActor" maxlength="500" required></label>
+                  <label>เหตุผล <input id="engineeringRationale" maxlength="500" required></label>
+                  <label>หลักฐานอ้างอิง <input id="engineeringEvidence" maxlength="500" required></label>
+                  <p id="engineeringError" role="alert"></p>
+                </fieldset>
                 <button id="planConfirmBtn" class="plan-tool walkable">บันทึก</button>
                 <button id="planCancelBtn" class="plan-tool">ยกเลิก</button>
               </div>
@@ -286,6 +293,7 @@
           </div>
 
           <div id="emptyInspector" class="empty-inspector"><svg class="icon empty-inspector-icon" aria-hidden="true"><use href="#i-target"/></svg>คลิกวัตถุในพื้นที่ 3D<br>เพื่อดูข้อมูลและกำหนดการใช้งาน</div>
+          <section id="engineeringIssueInspector" class="semantic-note hidden" aria-live="polite"></section>
 
           <div id="inspectorContent" class="hidden">
             <dl class="property-grid">
@@ -594,11 +602,11 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=062" defer></script>
-  <script src="/static/app-plan.js?v=056" defer></script>
-  <script src="/static/app-model.js?v=055" defer></script>
-  <script src="/static/app-review.js?v=054" defer></script>
+  <script src="/static/app.js?v=063" defer></script>
+  <script src="/static/app-plan.js?v=057" defer></script>
+  <script src="/static/app-model.js?v=056" defer></script>
+  <script src="/static/app-review.js?v=055" defer></script>
   <script src="/static/app-tree.js?v=054" defer></script>
-  <script src="/static/app-build.js?v=059" defer></script>
+  <script src="/static/app-build.js?v=060" defer></script>
 </body>
 </html>

@@ -240,6 +240,7 @@ async function restoreState() {
       try {
         currentSemantic = await api('/api/ifc/semantic?draft=1');
         renderSemanticSummary(currentSemantic);
+        await refreshEdits();
         setExportReady(!state.semantic.stale);
         if (!state.semantic.stale) document.getElementById('stepSemantic').classList.add('done');
       } catch (error) {
@@ -269,8 +270,8 @@ async function restoreState() {
 
     if (state.build?.validation) {
       renderValidation(state.build.validation);
-      if (state.semantic?.status === 'ready' && !state.semantic.stale) await refreshGate();
     }
+    if (state.semantic?.status === 'ready' && !state.semantic.stale) await refreshGate();
     if (state.build?.status === 'success' && state.build?.result) {
       renderBuildResult({ result: state.build.result, validation: state.build.validation });
     }
