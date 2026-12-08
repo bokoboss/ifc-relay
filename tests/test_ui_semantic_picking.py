@@ -9,7 +9,7 @@ def test_viewer_picks_what_is_on_screen():
     assert "if (semanticGroup.visible)" in js            # simulation mode picks semantic objects
     assert "if (!modelGroup.visible) return;" in js       # hidden source meshes are never picked
     assert "semantic-element-selected" in js
-    assert "showSource(guid)" in js
+    assert "showSource(guid" in js
     assert "semanticPassesFilters" in js                  # storey filter applies to the pedestrian model
 
 

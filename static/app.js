@@ -452,7 +452,7 @@ async function ensureViewerModule() {
 
   if (!viewerModulePromise) {
     viewerRuntimeError = null;
-    viewerModulePromise = import('/static/app3d.js?v=041')
+    viewerModulePromise = import('/static/app3d.js?v=042')
       .then(() => {
         if (!window.IFCViewer) {
           throw new Error('app3d.js loaded but window.IFCViewer was not created.');

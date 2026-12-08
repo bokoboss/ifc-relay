@@ -27,7 +27,7 @@ from connectivity_service import _footprint, corridor_identity
 # the obstacle is treated as standing where that level has no floor.
 NO_FLOOR_SHARE = 0.9
 
-POLICY_VERSION = "a5.1"
+POLICY_VERSION = "a5.2"
 
 def fingerprint(item_id: str, identities: list[str]) -> str:
     payload = json.dumps([POLICY_VERSION, item_id, sorted(identities)], ensure_ascii=False)
@@ -109,8 +109,16 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
                      "อ้างระดับด้วย offset เพื่อเก็บ Geometry เท่านั้น · ไม่รับรองว่ามีทางเชื่อม")
         flights = {flight["ifc_global_id"]: flight for flight in vcs
                    if flight.get("ifc_global_id") and flight.get("corridor_index", 1) == 1}
+        endpoint_issues = {(issue["guid"], issue["end"]): issue for issue in info.get("engineering_endpoint_issues", [])}
         item["targets"] = []
         for guid, end, reason in unsupported[:200]:
+            issue = endpoint_issues.get((guid, end))
+            if issue:
+                item["targets"].append({**issue, "reason": reason, "surfaces": [
+                    {field: value for field, value in surface.items() if field not in {"target", "approach_wkb"}}
+                    for surface in issue["surfaces"]
+                ]})
+                continue
             flight = flights.get(guid)
             if flight is None:
                 item["targets"].append({"kind": "none", "label": f"{guid} · {end} · {reason}"})

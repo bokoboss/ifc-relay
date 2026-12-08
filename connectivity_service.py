@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from shapely import from_wkb
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from semantic_geometry import polygon_components
@@ -108,7 +109,8 @@ def walking_blockers(model: dict[str, Any]) -> dict[int, list[Any]]:
     return blockers
 
 
-def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None) -> dict[str, Any]:
+def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None,
+                         bindings_out: dict[str, list[bool]] | None = None) -> dict[str, Any]:
     levels = {int(l["key"]): l for l in model.get("levels", [])}
     blockers = walking_blockers(model)
     endpoint_probes: dict[int, list[Any]] = {}
@@ -161,10 +163,13 @@ def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None
     for vc in model.get("vertical_connections", []):
         bottom, top = _ends(vc)
         hits = []
+        engineering_uids = []
         reasons = {}
         for end, geom in (("start", bottom), ("end", top)):
             key = int(vc[f"{end}_level"])
             support = vc.get("endpoint_support", {}).get(end, {})
+            if support.get("engineering_edit_uid"):
+                engineering_uids.append(support["engineering_edit_uid"])
             support_key = int(support.get("level_key", key))
             if support.get("status") == "unresolved":
                 hit, reason = [], support.get("reason", "unsupported_endpoint")
@@ -179,9 +184,21 @@ def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None
                 else:
                     hit = touching(support_key, geom)
                     reason = "connected" if hit else "no_free_walking_space"
+                    if support.get("status") == "engineering_bound":
+                        # The exported end and the approved approach must touch
+                        # the same free-space component. Exit reachability is a
+                        # separate graph query and cannot substitute for this.
+                        witness = from_wkb(support["receiving_approach_wkb"]).intersection(geom)
+                        hit = [i for i in hit if nodes[i]["geom"].intersection(witness).area > END_AREA_M2]
+                        if len(hit) != 1:
+                            reason = "ambiguous_receiving_component" if hit else "selected_receiving_component_not_touched"
+                            hit = []
             hits.append(hit)
             reasons[end] = reason
         a, b = hits
+        if bindings_out is not None:
+            for uid in engineering_uids:
+                bindings_out.setdefault(uid, []).append(bool(a and b))
         if not a or not b:
             dangling.append({"key": vc.get("key"), "ifc_global_id": vc.get("ifc_global_id"),
                              **({"stair_output_identity": identity} if (identity := corridor_identity(vc)) else {}),

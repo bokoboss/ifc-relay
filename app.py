@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from engineering_edits import (EditContext, EngineeringEditCreate, bind_confirmation, digest,
+from engineering_edits import (EditContext, EndpointBindCreate, EngineeringEditCreate, bind_confirmation, digest,
                                edit_problem, edits_conflict, is_engineering)
 
 from ifc_geometry_service import EXTRACTOR_VERSION, VIEW_MAX_TRIANGLES, GeometryFailed
@@ -1262,12 +1262,12 @@ def list_manual_edits() -> dict[str, Any]:
 
 @app.post("/api/edits")
 @state_transaction
-def add_manual_edit(edit: ManualEdit | EngineeringEditCreate) -> dict[str, Any]:
+def add_manual_edit(edit: ManualEdit | EngineeringEditCreate | EndpointBindCreate) -> dict[str, Any]:
     from datetime import datetime as _dt
 
     from manual_edits import validate_edit
 
-    if isinstance(edit, EngineeringEditCreate):
+    if isinstance(edit, (EngineeringEditCreate, EndpointBindCreate)):
         return _add_engineering_edit(edit)
 
     data = edit.model_dump()
@@ -1322,7 +1322,7 @@ def _check_engineering_polygon(edit: dict[str, Any], existing: list[dict[str, An
         raise _edit_conflict("conflict", "Another engineering correction owns or overlaps this target.")
 
 
-def _add_engineering_edit(request: EngineeringEditCreate) -> dict[str, Any]:
+def _add_engineering_edit(request: EngineeringEditCreate | EndpointBindCreate) -> dict[str, Any]:
     from datetime import datetime, timezone
 
     state = store.read()
@@ -1348,10 +1348,21 @@ def _add_engineering_edit(request: EngineeringEditCreate) -> dict[str, Any]:
     info = _checked_edit_context(state, request)
     if any(is_engineering(other) and other.get("issue_id") == request.issue_id for other in existing):
         raise _edit_conflict("conflict", "This issue already has an engineering correction.")
-    targets = [issue for issue in info.get("engineering_issues", []) if issue["id"] == request.issue_id]
-    if len(targets) != 1 or not targets[0]["editable"]:
+    key = "engineering_endpoint_issues" if isinstance(request, EndpointBindCreate) else "engineering_issues"
+    targets = [issue for issue in info.get(key, []) if issue["id"] == request.issue_id]
+    if len(targets) != 1:
         raise _edit_conflict("conflict" if targets else "stale", "The issue is no longer uniquely editable.")
     issue = targets[0]
+    if isinstance(request, EndpointBindCreate):
+        surfaces = [surface for surface in issue["surfaces"] if surface["id"] == request.payload.receiving_surface_id]
+        if len(surfaces) != 1:
+            raise _edit_conflict("conflict" if surfaces else "stale", "The receiving surface is no longer unique.")
+        issue = surfaces[0]
+        if not issue["editable"]:
+            raise HTTPException(status_code=400, detail={"code": issue["reason"],
+                                                        "message": "The selected surface cannot support this endpoint."})
+    elif not issue["editable"]:
+        raise _edit_conflict("conflict", "The issue is no longer uniquely editable.")
     if issue["target_fingerprint"] != request.target_fingerprint:
         raise _edit_conflict("stale", "Target evidence changed. Reopen the issue.")
     next_no = max([int(str(edit["id"])[1:]) for edit in existing] + [0]) + 1
@@ -1363,7 +1374,8 @@ def _add_engineering_edit(request: EngineeringEditCreate) -> dict[str, Any]:
         "authored_ifc_sha256": request.expected_source_sha256,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    _check_engineering_polygon(edit, existing)
+    if edit["kind"] == "walkable":
+        _check_engineering_polygon(edit, existing)
     edit["confirmation"] = bind_confirmation(edit, request.confirmation)
     existing.append(edit)
     receipts[request.request_id] = {"hash": request_hash, "uid": edit["uid"]}
@@ -1392,6 +1404,8 @@ def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="ไม่พบรายการแก้ไขนี้")
     _check_edit_preconditions(current, patch.expected_uid, patch.expected_revision)
 
+    if current.get("kind") == "endpoint_bind":
+        raise _edit_conflict("conflict", "Select a receiving surface and confirm a new endpoint binding.")
     engineering = is_engineering(current)
     old_payload = current["payload"] if engineering else current
     old_shape = edit_shape_type(old_payload)

@@ -43,3 +43,17 @@ Every successful build writes next to the `.inpx`:
 Edits drawn in the 2D plan (`manual_edits.py`: added walkable floor, added obstacle, passage through walls, exit mark for the connectivity check) are stored in the project state, never in the IFC, and re-applied every time the pedestrian model is generated. They appear in the list as an `info` item and in the build manifest via the semantic model (`ifc_semantic.manual_edits`). They carry over to a new IFC revision when "keep selections" is on.
 
 An edit shows on the plan as soon as it is saved; a passage also marks the wall pieces it will remove (light bands over the walls). With the plan toolbar's auto button on (default, remembered per browser), the pedestrian model is prepared again about a second after drawing stops, and the authoritative model replaces the preview when that run finishes. Edits made during a run queue one more run. With it off, the stale banner asks for the run as before.
+
+## Engineering stair endpoint bindings
+
+An endpoint review identifies the IFC flight and its lower or upper end. The inspector lists nearby receiving surfaces, their contact and elevation evidence, and reasons for rejecting a surface. Confirmation binds one surface component, its geometry evidence, and any approved walkable edit revision it depends on. The converter applies the binding before resolving corridors and checks the saved result against the same receiving component in the regenerated connectivity graph.
+
+The workbench records confirmation, application, and diagnostic resolution independently. A current connection to some other exit-rooted network cannot verify the selected receiving surface. An unresolved binding remains an initialization check. Draft export keeps its own Geometry Engine readiness decision.
+
+### A5.3 and release follow-ups
+
+- R3 · Report the broader effects of a correction on adjacent geometry and readiness.
+- R4 · Extend spatial sub-identities to isolated walking zones that share IFC slab membership. Endpoint receiving surface components already use their exact outlines as spatial evidence.
+- R5 · Define project-state versioning, migration, and downgrade behavior before the A5 release. Cover both versioned correction types.
+
+R2 remains a conservative fingerprint policy. A source or dependency change can require an engineer to review and confirm the binding again.

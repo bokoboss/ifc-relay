@@ -5,6 +5,7 @@ from collections import defaultdict
 
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from connectivity_service import HEADROOM_CLEAR, _footprint, _number
 from ifc_vertical_service import END_OVERLAP
@@ -21,6 +22,7 @@ class WalkingBands:
         self.rails = rail_sources(model["obstacles"], meshes)
         self.slabs = slabs
         self.blockers = defaultdict(list)
+        self.source_barriers = []
         for group, height_key, fallback in (("walls", "wall_height", 3.0), ("columns", "column_height", 3.0),
                                              ("obstacles", "obstacle_height", 1.2)):
             for item in model[group]:
@@ -29,15 +31,31 @@ class WalkingBands:
                     continue
                 z = _number(item, model["defaults"], "z_offset", "z_offset", 0)
                 h = _number(item, model["defaults"], "height", height_key, fallback)
-                if z < HEADROOM_CLEAR and z+h > 0:
+                level = item["level_key"]
+                local_blocker = z < HEADROOM_CLEAR and z+h > 0
+                source_id = item.get("ifc_global_id")
+                if local_blocker or source_id:
                     geom = _footprint(item)
                     if geom is not None and not geom.is_empty:
-                        self.blockers[item["level_key"]].append((item.get("manual_edit_id") or
-                                                                 item.get("ifc_global_id"), geom))
+                        if local_blocker:
+                            self.blockers[level].append((item.get("manual_edit_id") or source_id, geom))
+                        if source_id:
+                            self.source_barriers.append((level, self.z[level] + z, self.z[level] + z + h,
+                                                         source_id, geom))
+        self.source_barrier_index = None
 
-    def blocking_geometry(self, level, probe):
+    def blocking_geometry(self, level, probe, *, physical_levels=False):
         hits = [(guid, geom.intersection(probe)) for guid, geom in self.blockers[level] if geom.intersects(probe)]
         z = self.z[level]
+        if physical_levels:
+            # A source column/wall can physically project onto a generated
+            # landing even when its exported obstacle belongs to a storey.
+            if self.source_barrier_index is None:
+                self.source_barrier_index = STRtree([barrier[-1] for barrier in self.source_barriers])
+            for index in self.source_barrier_index.query(probe, predicate="intersects"):
+                other, base, top, guid, shape = self.source_barriers[index]
+                if other != level and base < z + HEADROOM_CLEAR and top > z:
+                    hits.append((guid, shape.intersection(probe)))
         hits.extend((entity, rail.on_floor(z).intersection(probe))
                     for entity, rail in self.rails.items() if rail.bounds.intersects(probe))
         hits.extend((slab["global_id"], slab["polygon"].intersection(probe))
@@ -47,7 +65,7 @@ class WalkingBands:
         return hits
 
 
-def _end_clearance(bands, flight, frame, side, bounds, *, limit_sides=False):
+def _end_clearance(bands, flight, frame, side, bounds, *, limit_sides=False, physical_levels=False):
     """Inspect the true edge and landing-side probe at the endpoint elevation."""
     level = flight[f"{side}_level"]
     x = 0 if side == "start" else frame.length
@@ -64,7 +82,7 @@ def _end_clearance(bands, flight, frame, side, bounds, *, limit_sides=False):
     obstructions = []
     blocked = False
     lo, hi = a, b
-    for identity, hit in bands.blocking_geometry(level, probe):
+    for identity, hit in bands.blocking_geometry(level, probe, physical_levels=physical_levels):
         for part in _components(frame.local(hit)):
             if part.area <= AREA_EPS and (part.geom_type != "LineString" or part.length <= EDGE_NUMERIC_M):
                 continue
@@ -107,17 +125,20 @@ def _corridor_piece(flight, frame, bounds, index, total, reason, rail_ids):
     return piece
 
 
-def refine_stairs(model, source, meshes, supports, unit_scale):
+def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindings=None):
     """Evaluate each flight and retain provenance for every output corridor."""
     if not any(flight["type"] == "stairway" for flight in model["vertical_connections"]):
         return model["vertical_connections"], model["obstacles"]
     bands = WalkingBands(model, meshes, supports)
+    if endpoint_bindings is not None:
+        endpoint_bindings.index(model, supports)
     first, extra = [], []
     substitutions = defaultdict(lambda: defaultdict(list))
     for flight in model["vertical_connections"]:
         if flight["type"] != "stairway":
             first.append(flight)
             continue
+        source_flight = flight
         frame = StairFrame.from_flight(flight)
         interval = (0., frame.width)
         support = flight["endpoint_support"]
@@ -144,6 +165,14 @@ def refine_stairs(model, source, meshes, supports, unit_scale):
                     }}
                     flight.update(level_match={**flight["level_match"], "end": "riser_adjusted"}, endpoint_support=support)
             support["end"]["tread_fallback"] = evidence
+
+        if endpoint_bindings is not None:
+            flight, engineering_end = endpoint_bindings.refine(
+                flight, source_flight, frame, meshes[flight["ifc_entity_id"]], bands, _end_clearance,
+            )
+            support = flight["endpoint_support"]
+            if engineering_end:
+                interval = (0., frame.width)
 
         corridors, reason, rail_ids, slots = None, "no_continuous_rail", [], []
         if flight["direction_status"] == "derived_from_geometry" and bands.rails:

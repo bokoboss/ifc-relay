@@ -1150,6 +1150,7 @@ def build_semantic_model(
     # Engineer's manual plan edits (added floor / obstacles / passages).
     from manual_edits import apply_manual_edits, edit_revision, edit_shape_type, polygon_fingerprint
     from engineering_edits import AreaEvidence, is_engineering, update_issue_outcomes
+    from stair_bindings import EndpointBindings
     manual_status: dict[str, dict[str, Any]] = {}
     exit_anchors: list[dict[str, Any]] = []
     legacy_edits = [edit for edit in manual_edits or [] if not is_engineering(edit)]
@@ -1167,13 +1168,16 @@ def build_semantic_model(
         )
 
     area_evidence = AreaEvidence(levels, areas, walls, columns, obstacles, exit_anchors, MODEL_DEFAULTS)
-    engineering_outcomes = area_evidence.apply(engineering_edits, source_sha256, areas=areas, warnings=warnings)
+    area_edits = [edit for edit in engineering_edits if edit.get("kind") != "endpoint_bind"]
+    endpoint_edits = [edit for edit in engineering_edits if edit.get("kind") == "endpoint_bind"]
+    engineering_outcomes = area_evidence.apply(area_edits, source_sha256, areas=areas, warnings=warnings)
+    bindings = EndpointBindings(endpoint_edits, area_evidence, source_sha256)
     trim_ramp_end_overlaps(vertical_connections, areas, obstacles)
     from stair_treatments import refine_stairs, stair_source_mapping
     vertical_connections, obstacles = refine_stairs(
         {"defaults": MODEL_DEFAULTS, "levels": levels, "areas": areas, "walls": walls, "columns": columns,
          "obstacles": obstacles, "vertical_connections": vertical_connections},
-        model, mesh_by_id, support_surfaces, unit_scale,
+        model, mesh_by_id, support_surfaces, unit_scale, endpoint_bindings=bindings,
     )
 
     key_ranges = assign_key_ranges({
@@ -1214,6 +1218,7 @@ def build_semantic_model(
     from connectivity_service import analyze_connectivity, connectivity_warnings
     zone_geometries: list = []
     engineering_issues: list = []
+    linked_bindings: dict[str, list[bool]] = {}
     try:
         connectivity = analyze_connectivity({
             # The defaults the Geometry Engine will apply to records without their own
@@ -1223,7 +1228,7 @@ def build_semantic_model(
             "areas": areas, "walls": walls, "columns": columns, "obstacles": obstacles,
             "vertical_connections": vertical_connections,
             "anchors": exit_anchors,
-        }, zones_out=zone_geometries)
+        }, zones_out=zone_geometries, bindings_out=linked_bindings)
         warnings.extend(connectivity_warnings(connectivity))
         for aid, hits in (connectivity.get("anchors") or {}).items():
             if aid in manual_status:
@@ -1232,7 +1237,20 @@ def build_semantic_model(
         connectivity = {"error": f"{type(exc).__name__}: {exc}"}
     if not connectivity.get("error"):
         engineering_issues = area_evidence.issues(zone_geometries)
-        update_issue_outcomes(engineering_edits, engineering_outcomes, zone_geometries)
+        update_issue_outcomes(area_edits, engineering_outcomes, zone_geometries)
+    for edit in endpoint_edits:
+        outcome = bindings.outcomes[edit["uid"]]
+        if outcome["state"] != "applied":
+            continue
+        links = linked_bindings.get(edit["uid"], [])
+        if not connectivity.get("error") and links and all(links):
+            outcome.update(issue_state="resolved", detail="The stair links to the selected receiving surface.")
+        else:
+            target = edit["target"]
+            outcome["detail"] = "A current graph link to the selected receiving surface is unverified."
+            diag("stair_endpoint_unresolved", [target["flight_global_id"]], end=target["end"],
+                 reason="selected_receiving_link_unverified", source_z=target["source_z"])
+    engineering_outcomes.update(bindings.outcomes)
 
     # ---------------------------------------------------------
     # Summary / audit metadata
@@ -1351,6 +1369,7 @@ def build_semantic_model(
             "engineering_edits": engineering_edits,
             "engineering_edit_outcomes": engineering_outcomes,
             "engineering_issues": engineering_issues,
+            "engineering_endpoint_issues": bindings.issues,
             "door_logic": {
                 "source_doors": source_door_count,
                 "included_doors": included_door_count,

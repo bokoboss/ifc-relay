@@ -51,6 +51,18 @@ class EngineeringEditCreate(EditContext):
     payload: AreaPayload
 
 
+class EndpointPayload(StrictRecord):
+    receiving_surface_id: Digest
+
+
+class EndpointBindCreate(EditContext):
+    schema_version: Literal[1]
+    kind: Literal["endpoint_bind"]
+    request_id: Text
+    issue_id: Digest
+    payload: EndpointPayload
+
+
 def is_engineering(edit: dict[str, Any]) -> bool:
     return "schema_version" in edit
 
@@ -60,7 +72,7 @@ def digest(value: Any) -> str:
                                      allow_nan=False).encode()).hexdigest()
 
 
-def _geometry_signature(geometry) -> str:
+def geometry_signature(geometry) -> str:
     return to_wkb(normalize(geometry), hex=True, byte_order=1, output_dimension=2)
 
 
@@ -72,6 +84,11 @@ def _binding(edit: dict[str, Any]) -> str:
 def bind_confirmation(edit: dict[str, Any], confirmation: Confirmation) -> dict[str, Any]:
     return {**confirmation.model_dump(), "confirmed_at": datetime.now(timezone.utc).isoformat(),
             "binding_sha256": _binding(edit)}
+
+
+def binding_matches(edit: dict[str, Any], source_sha256: str | None) -> bool:
+    return bool(source_sha256 and source_sha256 in (edit["authored_ifc_sha256"], edit.get("registered_ifc_sha256"))
+                and _binding(edit) == edit["confirmation"].get("binding_sha256"))
 
 
 def edit_problem(payload: dict[str, Any], target: dict[str, Any]) -> str | None:
@@ -89,7 +106,8 @@ def edit_problem(payload: dict[str, Any], target: dict[str, Any]) -> str | None:
 
 def edits_conflict(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return left["issue_id"] == right["issue_id"] or (
-        left["target"]["level_ref"] == right["target"]["level_ref"]
+        left["kind"] == right["kind"] == "walkable"
+        and left["target"]["level_ref"] == right["target"]["level_ref"]
         and Polygon(left["payload"]["polygon"]).intersection(Polygon(right["payload"]["polygon"])).area > AREA_EPS
     )
 
@@ -117,6 +135,10 @@ class AreaEvidence:
             elif level.get("ifc_global_id"):
                 self.refs[key] = ["storey", [level["ifc_global_id"]]]
         self.ref_counts = Counter(digest(ref) for ref in self.refs.values())
+
+    def stable_level_ref(self, key):
+        ref = self.refs.get(key)
+        return ref if ref is not None and self.ref_counts[digest(ref)] == 1 else None
 
     def fingerprint(self, key, target):
         if key not in self.signatures:
@@ -155,7 +177,7 @@ class AreaEvidence:
             # zone by growing it enough to become the new largest network.
             reference = min(reached[key], key=lambda floor: (floor.distance(zone), *floor.bounds), default=None)
             point = reference.representative_point() if reference is not None else None
-            target = {"level_ref": ref, "source_global_ids": source_ids, "witness": _geometry_signature(zone),
+            target = {"level_ref": ref, "source_global_ids": source_ids, "witness": geometry_signature(zone),
                       "reference_point": [point.x, point.y] if point is not None else None}
             center = zone.representative_point()
             issue_id = digest(["isolated_zone", ref, source_ids])
@@ -181,10 +203,8 @@ class AreaEvidence:
                 continue
             key = keys_by_ref.get(digest(edit["target"]["level_ref"]))
             outcome["level_key"] = key
-            allowed_sources = (edit["authored_ifc_sha256"], edit.get("registered_ifc_sha256"))
-            if (key is None or not source_sha256 or source_sha256 not in allowed_sources
-                    or self.fingerprint(key, edit["target"]) != edit["target_fingerprint"]
-                    or _binding(edit) != edit["confirmation"].get("binding_sha256")):
+            if (key is None or not binding_matches(edit, source_sha256)
+                    or self.fingerprint(key, edit["target"]) != edit["target_fingerprint"]):
                 outcome["detail"] = "IFC registration or target evidence changed. Review the correction."
                 continue
             problem = edit_problem(edit["payload"], edit["target"])

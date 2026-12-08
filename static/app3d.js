@@ -1694,7 +1694,7 @@ window.IFCViewer = {
   },
 
   // Centre the plan on (x, y) of the current plan level and ring it (review queue).
-  focusPlanPoint(x, y, radius = 1.5, halfHeight = 9) {
+  focusPlanPoint(x, y, radius = 1.5, halfHeight = 9, { edge, surfaceOutline, approachOutline } = {}) {
     ++planFitEpoch; // explicit user focus wins over pending enter/level auto-fit
     requestRender();
     if (!planActive) return false;
@@ -1706,6 +1706,9 @@ window.IFCViewer = {
       ring.push([Number(x) + Math.cos(a) * radius, Number(y) + Math.sin(a) * radius]);
     }
     focusGroup.add(outline(ring, z, 0xc8743f, 0.3));
+    if (surfaceOutline?.length >= 3) focusGroup.add(outline(surfaceOutline, z, 0x1f8a70, 0));
+    if (approachOutline?.length >= 3) focusGroup.add(outline(approachOutline, z, 0x1f8a70, 0.3));
+    if (edge?.length === 2) focusGroup.add(outline(edge, z, 0xc0392b, 0));
     const cx = Number(x), cz = -Number(y);
     orthoHalfHeight = Math.max(halfHeight, radius * 3);
     orthoCamera.zoom = 1;
@@ -1757,11 +1760,11 @@ window.IFCViewer = {
   },
 
   // Jump from a pedestrian-model object to the IFC element it came from.
-  showSource(guid) {
+  showSource(guid, emit = true) {
     if (!guid || !meshes.has(guid)) return false;
     if (planActive) this.exitPlan();
     this.setMode('source');
-    selectGuid(guid, true);
+    selectGuid(guid, emit);
     requestAnimationFrame(() => fitSelection());
     return true;
   },

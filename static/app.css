@@ -426,6 +426,8 @@ a.link-btn {display:inline-flex;align-items:center;}
 .engineering-confirmation label {display:grid;grid-template-columns:9em minmax(8em,1fr);align-items:center;gap:8px;}
 .engineering-confirmation input {width:100%;min-width:0;}
 #engineeringError {color:var(--danger);margin:0;}
+#engineeringIssueInspector label {display:grid;gap:4px;margin-top:8px;}
+#engineeringIssueInspector select {width:100%;min-width:0;}
 [data-issue-id].current {outline:1px solid var(--info);}
 .edit-review-detail {flex-basis:100%;padding-left:118px;font-size:12px;color:var(--text-muted);}
 

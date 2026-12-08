@@ -10,6 +10,15 @@ const ZONE_RX = /^L(-?\d+)@(-?[\d.]+),(-?[\d.]+)~([\d.]+)$/;
 const END_TH = { start: 'ปลายล่าง', end: 'ปลายบน', bottom: 'ปลายล่าง', top: 'ปลายบน' };
 const ITEMS_SHOWN = 60;
 let activeEngineeringIssue = null;
+const ENDPOINT_REASON_TH = {
+  height_mismatch: 'ระดับผิวไม่ตรงกับปลายบันได',
+  approach_obstructed: 'มีสิ่งกีดขวางทางเข้าถึง',
+  insufficient_selected_surface_contact: 'แนวสัมผัสผิวเดินไม่เพียงพอ',
+  ambiguous_source_or_surface: 'ระบุชิ้นต้นทางหรือผิวเดินได้มากกว่าหนึ่ง',
+  unverified_source_or_level: 'ยืนยันชิ้นต้นทางหรือระดับไม่ได้',
+  incompatible_flight_levels: 'ระดับปลายทั้งสองขัดกับแนวลาดของบันได',
+  no_clear_receiving_approach: 'ยืนยันทางเข้าถึงผิวเดินไม่ได้',
+};
 
 function renderEngineeringInspector() {
   const panel = document.getElementById('engineeringIssueInspector');
@@ -18,31 +27,107 @@ function renderEngineeringInspector() {
   panel.replaceChildren();
   if (!issue) return;
   const title = document.createElement('strong');
-  title.textContent = 'พื้นที่เดินที่ไปไม่ถึง';
+  const endpoint = issue.kind === 'stair_endpoint';
+  title.textContent = endpoint ? END_TH[issue.end] : 'พื้นที่เดินที่ไปไม่ถึง';
   const details = document.createElement('p');
-  details.textContent = `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`;
-  panel.append(title, details);
-  const sources = document.createElement('small');
-  sources.textContent = (issue.target.source_global_ids || []).join(', ');
-  if (sources.textContent) panel.append(sources);
   const edit = lastEdits.find(item => item.issue_id === issue.id);
+  if (endpoint) {
+    const flights = currentSemantic?.vertical_connections || [];
+    const flight = flights.find(record => record.ifc_global_id === issue.guid);
+    const support = flight?.endpoint_support?.[issue.end];
+    const effective = support?.status === 'engineering_bound' ? support.surface_z : issue.effective_z;
+    const offset = flight?.[`${issue.end}_z_offset`] ?? issue.offset;
+    details.textContent = `ต้นทาง ${issue.source_z.toFixed(3)} ม. · ระดับใช้งาน ${effective.toFixed(3)} ม. · Offset ${offset.toFixed(3)} ม.`;
+    const reason = document.createElement('p');
+    reason.textContent = ENDPOINT_REASON_TH[issue.reason] || issue.reason;
+    panel.append(title, details, reason);
+  } else {
+    details.textContent = `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`;
+    panel.append(title, details);
+  }
+  const sources = document.createElement('small');
+  sources.textContent = endpoint ? issue.guid : (issue.target.source_global_ids || []).join(', ');
+  if (sources.textContent) panel.append(sources);
   if (edit) {
     const applied = document.createElement('p');
     const status = edit.review?.state || 'pending';
     applied.textContent = `วิศวกร · ${EDIT_REVIEW_TH[status] || status} · ${engineeringIssueStatus(edit)}`;
     panel.append(applied);
   }
+  if (endpoint) renderEndpointChoices(panel, issue, edit);
+}
+
+function renderEndpointChoices(panel, issue, edit) {
+  const source = document.createElement('button');
+  source.type = 'button';
+  source.className = 'gate-locate';
+  source.textContent = 'ดูบันไดต้นทางใน 3D';
+  source.addEventListener('click', () => {
+    if (viewer()?.showSource(issue.guid, false)) {
+      setViewerBadge('source');
+      setActiveModeButton('sourceModeBtn');
+    } else setMessage('ยังไม่ได้โหลดบันไดต้นทางใน 3D');
+  });
+  panel.append(source);
+  if (edit) {
+    const surface = issue.surfaces.find(item => item.id === edit.receiving_surface_id);
+    if (surface) {
+      const applied = document.createElement('p');
+      applied.textContent = `${levelNameOf(surface.level_key)} · ผิวเดิน ${surface.surface_z.toFixed(3)} ม. · แนวสัมผัส ${surface.contact_m.toFixed(3)} ม.`;
+      panel.append(applied);
+    }
+    return;
+  }
+  const label = document.createElement('label');
+  label.textContent = 'ผิวเดินรับปลายบันได';
+  const select = document.createElement('select');
+  select.id = 'endpointReceivingSurface';
+  select.append(new Option('เลือกผิวเดิน', ''));
+  for (const surface of issue.surfaces) {
+    const name = surface.dependency ? 'พื้นที่เดินที่วิศวกรยืนยัน' : surface.source_global_id;
+    select.append(new Option(`${levelNameOf(surface.level_key)} · ${surface.surface_z.toFixed(3)} ม. · ${name}`, surface.id));
+  }
+  label.append(select);
+  const evidence = document.createElement('p');
+  evidence.id = 'endpointSurfaceEvidence';
+  evidence.setAttribute('aria-live', 'polite');
+  const preview = document.createElement('button');
+  preview.type = 'button';
+  preview.id = 'endpointPreviewBtn';
+  preview.className = 'gate-locate';
+  preview.textContent = 'ดูตัวอย่างจุดเชื่อม';
+  preview.disabled = true;
+  select.disabled = !issue.surfaces.length;
+  const chosen = () => issue.surfaces.find(surface => surface.id === select.value);
+  select.addEventListener('change', () => {
+    const surface = chosen();
+    if (pendingShape?.endpointSurface) hideConfirm();
+    preview.disabled = !surface?.editable || !currentGate;
+    evidence.textContent = surface
+      ? `แนวสัมผัส ${surface.contact_m.toFixed(3)} ม. · Offset ที่เสนอ ${surface.offset.toFixed(3)} ม.` +
+        (surface.reason ? ` · ${ENDPOINT_REASON_TH[surface.reason] || surface.reason}` : '')
+      : '';
+  });
+  preview.addEventListener('click', () => {
+    const surface = chosen();
+    if (surface?.editable && currentGate) showEndpointConfirm(issue, surface, currentGate);
+  });
+  panel.append(label, evidence, preview);
 }
 
 function inspectEngineeringIssue(issue) {
   activeEngineeringIssue = issue;
   document.getElementById('emptyInspector').classList.add('hidden');
   document.getElementById('inspectorContent').classList.add('hidden');
-  document.getElementById('selectedName').textContent = 'ตรวจพื้นที่เดิน';
+  document.getElementById('selectedName').textContent = issue.kind === 'stair_endpoint' ? 'ตรวจปลายบันได' : 'ตรวจพื้นที่เดิน';
   document.getElementById('explorerSection').classList.remove('inspector-dismissed');
   renderEngineeringInspector();
-  focusIdentity({ kind: 'zone', level: issue.level_key, x: issue.point[0], y: issue.point[1],
-    radius: Math.min(10, Math.max(2, Math.sqrt(issue.area_m2))) });
+  const visibleLevels = new Set(planLevels().map(level => Number(level.key)));
+  const level = issue.kind === 'stair_endpoint' && !visibleLevels.has(issue.level_key)
+    ? issue.surfaces.find(surface => visibleLevels.has(surface.level_key))?.level_key ?? issue.level_key
+    : issue.level_key;
+  focusIdentity({ kind: 'zone', level, x: issue.point[0], y: issue.point[1], edge: issue.edge,
+    radius: issue.kind === 'stair_endpoint' ? 1.3 : Math.min(10, Math.max(2, Math.sqrt(issue.area_m2))) });
 }
 
 function clearEngineeringInspector() {
@@ -77,6 +162,8 @@ function describeIdentity(id) {
   if (/^E\d+$/.test(id)) {
     const edit = lastEdits.find(e => e.id === id);
     if (!edit) return { kind: 'none', label: `${id} (ลบไปแล้ว)` };
+    if (edit.kind === 'endpoint_bind') return { kind: 'source', guid: edit.target.flight_global_id,
+      label: `${id} · ${END_TH[edit.target.end]}` };
     const xs = edit.polygon.map(p => p[0]), ys = edit.polygon.map(p => p[1]);
     return { kind: 'zone', level: Number(edit.level_key),
       x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2,
@@ -115,7 +202,10 @@ function focusIdentity(target) {
       select.value = String(target.level);
       select.dispatchEvent(new Event('change'));
     }
-    requestAnimationFrame(() => requestAnimationFrame(() => v.focusPlanPoint(target.x, target.y, target.radius)));
+    requestAnimationFrame(() => requestAnimationFrame(() => v.focusPlanPoint(
+      target.x, target.y, target.radius, 9, {
+        edge: target.edge, surfaceOutline: target.outline, approachOutline: target.approach,
+      })));
     setMessage(`แปลน ${levelNameOf(target.level)}: วงสีส้มคือตำแหน่งที่ต้องตรวจ`);
   }
 }
@@ -178,14 +268,15 @@ function renderGate(gate) {
       const targets = item.targets || (item.identities || []).map(describeIdentity);
       for (const target of targets.slice(0, ITEMS_SHOWN)) {
         const li = document.createElement('li');
-        const issue = target.kind === 'isolated_zone' ? target : null;
+        const issue = ['isolated_zone', 'stair_endpoint'].includes(target.kind) ? target : null;
         if (issue) {
           li.dataset.issueId = issue.id;
           li.classList.toggle('current', activeEngineeringIssue?.id === issue.id);
         }
         const label = document.createElement('span');
         label.className = target.kind === 'source' ? 'gate-item-label mono' : 'gate-item-label';
-        label.textContent = issue ? `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`
+        label.textContent = issue?.kind === 'isolated_zone' ? `${levelNameOf(issue.level_key)} · ${issue.area_m2} ตร.ม.`
+          : issue?.kind === 'stair_endpoint' ? `${END_TH[issue.end]} · ${issue.guid}`
           : [END_TH[target.end], target.label].filter(Boolean).join(' · ');
         li.appendChild(label);
         if (target.kind !== 'none') {
@@ -196,7 +287,10 @@ function renderGate(gate) {
           go.addEventListener('click', () => {
             root.querySelectorAll('.gate-items li.current').forEach(n => n.classList.remove('current'));
             li.classList.add('current');
-            if (issue) inspectEngineeringIssue(issue);
+            if (issue) {
+              if (issue.kind === 'stair_endpoint') dock.setOpen(false);
+              inspectEngineeringIssue(issue);
+            }
             else focusIdentity(target);
           });
           li.appendChild(go);
