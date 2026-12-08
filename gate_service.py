@@ -27,7 +27,7 @@ from connectivity_service import _footprint, corridor_identity
 # the obstacle is treated as standing where that level has no floor.
 NO_FLOOR_SHARE = 0.9
 
-POLICY_VERSION = "a5.2"
+POLICY_VERSION = "a5.3"
 
 def fingerprint(item_id: str, identities: list[str]) -> str:
     payload = json.dumps([POLICY_VERSION, item_id, sorted(identities)], ensure_ascii=False)
@@ -81,15 +81,28 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
             guid = row["source_global_id"]
             affected = sorted(g for g in row.get("target_source_global_ids", []) if g)
             identity = f"railing:{guid}:{row['target_type']}:{','.join(affected)}" if guid and affected else None
-            targets.append({"id": identity, "kind": "source" if guid else "none", "guid": guid,
+            targets.append({"id": identity, "kind": "railing_review" if guid else "none", "guid": guid,
                             "label": " · ".join([guid or "ราว", *affected]),
-                            "affected_source_ids": affected, "output_key": row["target_key"]})
+                            "affected_source_ids": affected, "output_key": row["target_key"],
+                            "overlap_class": row.get("overlap_class"),
+                            "source_overlap_m2": row.get("source_walking_band_overlap_m2"),
+                            "export_overlap_m2": row.get("same_level_overlap_m2")})
         rail_refs = [t["id"] or f"{t['guid']}:{t['output_key']}" for t in targets]
         item = _item(item_id, "check", rail_refs, "ราวกีดขวางทางเดินจริง" if physical else "ตรวจราวที่ทับแนวบันไดหรือชานพัก",
                            "เทียบผิว IFC กับรูปทรง obstacle และระดับทางเดินก่อนยืนยันช่องเดินจริง",
                            count=len(rail_refs))
         item["targets"] = targets[:200]
         items.append(item)
+    for kind, title, detail in (
+        ("corridor", "แนวเดินบนบันได", "ตรวจช่วงความกว้างและทางเข้าถึงปลายทั้งสอง"),
+        ("barrier", "ส่วนฉายราวสำหรับแก้ไข", "เลือกตัดเฉพาะส่วนฉายที่ยืนยันว่าอยู่นอกแนวราวต้นทาง"),
+    ):
+        targets = info.get(f"engineering_{kind}_issues", [])
+        if targets:
+            item = _item(f"engineering_{kind}", "info", [target["id"] for target in targets], title, detail)
+            item["targets"] = [{k: v for k, v in target.items() if k not in {"emitted_wkb", "excess_wkb"}}
+                               for target in targets[:200]]
+            items.append(item)
     if ledger:
         counts = info.get("summary", {})
         items.append(_item("landing_inventory", "info", [str(e["source_global_id"] or e["source_entity_id"]) for e in ledger],

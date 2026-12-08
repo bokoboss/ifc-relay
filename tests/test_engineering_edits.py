@@ -129,7 +129,7 @@ def test_no_added_free_floor_reports_no_effect_and_manifest_keeps_confirmation(c
     assert record["application"]["issue_state"] == "open"
 
 
-def test_duplicate_source_targets_are_locate_only(client, tmp_path):
+def test_disconnected_zones_on_one_slab_have_distinct_spatial_identities(client, tmp_path):
     building = Building([0.0])
     level = building.storeys[0]
     building.slab([(0, 0), (30, 0), (30, 10), (0, 10)], 0.0, level)
@@ -137,10 +137,17 @@ def test_duplicate_source_targets_are_locate_only(client, tmp_path):
         building.box("IfcWall", x, -1, x + 0.2, 11, 0, 3, level)
     semantic = _prepare(client, building.write(tmp_path / "ambiguous.ifc"))
     left, right = semantic["ifc_semantic"]["engineering_issues"]
-    assert left["id"] == right["id"] and left["target_fingerprint"] != right["target_fingerprint"]
-    assert not left["editable"] and not right["editable"]
-    rejected = client.post("/api/edits", json=_issue_request(client, semantic))
-    assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "conflict"
+    assert left["legacy_id"] == right["legacy_id"] and left["id"] != right["id"]
+    assert left["editable"] and right["editable"]
+    next_model = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
+    assert [left["id"], right["id"]] == [issue["id"] for issue in next_model["ifc_semantic"]["engineering_issues"]]
+
+    from shapely.geometry import box
+    from engineering_edits import AreaEvidence
+    evidence = AreaEvidence(semantic["levels"], semantic["areas"], [], [], [], [], semantic["defaults"])
+    duplicated = evidence.issues([(1, box(0, 0, 1, 1), True), (1, box(25, 1, 27, 2), False),
+                                  (1, box(25, 1, 27, 2), False)])
+    assert len({issue["id"] for issue in duplicated}) == 1 and all(not issue["editable"] for issue in duplicated)
 
 
 def test_replay_is_deterministic_when_engineering_inputs_arrive_in_reverse_order(client, tmp_path):

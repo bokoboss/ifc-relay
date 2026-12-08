@@ -1,7 +1,7 @@
 """Apply source-supported endpoint and corridor treatments to assembled geometry."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
@@ -22,7 +22,7 @@ class WalkingBands:
         self.rails = rail_sources(model["obstacles"], meshes)
         self.slabs = slabs
         self.blockers = defaultdict(list)
-        self.source_barriers = []
+        self.world_barriers = []
         for group, height_key, fallback in (("walls", "wall_height", 3.0), ("columns", "column_height", 3.0),
                                              ("obstacles", "obstacle_height", 1.2)):
             for item in model[group]:
@@ -33,29 +33,26 @@ class WalkingBands:
                 h = _number(item, model["defaults"], "height", height_key, fallback)
                 level = item["level_key"]
                 local_blocker = z < HEADROOM_CLEAR and z+h > 0
-                source_id = item.get("ifc_global_id")
-                if local_blocker or source_id:
-                    geom = _footprint(item)
-                    if geom is not None and not geom.is_empty:
-                        if local_blocker:
-                            self.blockers[level].append((item.get("manual_edit_id") or source_id, geom))
-                        if source_id:
-                            self.source_barriers.append((level, self.z[level] + z, self.z[level] + z + h,
-                                                         source_id, geom))
-        self.source_barrier_index = None
+                identity = item.get("manual_edit_id") or item.get("ifc_global_id")
+                geom = _footprint(item)
+                if geom is not None and not geom.is_empty:
+                    if local_blocker:
+                        self.blockers[level].append((identity, geom))
+                    self.world_barriers.append((self.z[level] + z, self.z[level] + z + h, identity, geom))
+        self.world_barrier_index = None
 
-    def blocking_geometry(self, level, probe, *, physical_levels=False):
-        hits = [(guid, geom.intersection(probe)) for guid, geom in self.blockers[level] if geom.intersects(probe)]
-        z = self.z[level]
+    def barriers_in(self, probe):
+        if self.world_barrier_index is None:
+            self.world_barrier_index = STRtree([barrier[-1] for barrier in self.world_barriers])
+        return (self.world_barriers[i] for i in self.world_barrier_index.query(probe, predicate="intersects"))
+
+    def blocking_geometry(self, level, probe, *, physical_levels=False, walking_z=None):
+        z = self.z[level] if walking_z is None else walking_z
         if physical_levels:
-            # A source column/wall can physically project onto a generated
-            # landing even when its exported obstacle belongs to a storey.
-            if self.source_barrier_index is None:
-                self.source_barrier_index = STRtree([barrier[-1] for barrier in self.source_barriers])
-            for index in self.source_barrier_index.query(probe, predicate="intersects"):
-                other, base, top, guid, shape = self.source_barriers[index]
-                if other != level and base < z + HEADROOM_CLEAR and top > z:
-                    hits.append((guid, shape.intersection(probe)))
+            hits = [(identity, shape.intersection(probe)) for base, top, identity, shape in self.barriers_in(probe)
+                    if base < z + HEADROOM_CLEAR and top > z]
+        else:
+            hits = [(guid, geom.intersection(probe)) for guid, geom in self.blockers[level] if geom.intersects(probe)]
         hits.extend((entity, rail.on_floor(z).intersection(probe))
                     for entity, rail in self.rails.items() if rail.bounds.intersects(probe))
         hits.extend((slab["global_id"], slab["polygon"].intersection(probe))
@@ -82,7 +79,8 @@ def _end_clearance(bands, flight, frame, side, bounds, *, limit_sides=False, phy
     obstructions = []
     blocked = False
     lo, hi = a, b
-    for identity, hit in bands.blocking_geometry(level, probe, physical_levels=physical_levels):
+    walking_z = bands.z[level] + flight.get(f"{side}_z_offset", 0) if physical_levels else None
+    for identity, hit in bands.blocking_geometry(level, probe, physical_levels=physical_levels, walking_z=walking_z):
         for part in _components(frame.local(hit)):
             if part.area <= AREA_EPS and (part.geom_type != "LineString" or part.length <= EDGE_NUMERIC_M):
                 continue
@@ -125,7 +123,7 @@ def _corridor_piece(flight, frame, bounds, index, total, reason, rail_ids):
     return piece
 
 
-def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindings=None):
+def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindings=None, geometry_corrections=None):
     """Evaluate each flight and retain provenance for every output corridor."""
     if not any(flight["type"] == "stairway" for flight in model["vertical_connections"]):
         return model["vertical_connections"], model["obstacles"]
@@ -133,6 +131,8 @@ def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindi
     if endpoint_bindings is not None:
         endpoint_bindings.index(model, supports)
     first, extra = [], []
+    flight_counts = Counter(flight.get("ifc_global_id") for flight in model["vertical_connections"]
+                            if flight["type"] == "stairway")
     substitutions = defaultdict(lambda: defaultdict(list))
     for flight in model["vertical_connections"]:
         if flight["type"] != "stairway":
@@ -196,6 +196,16 @@ def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindi
                     substitutions[entity][level].append(mask)
         elif interval != (0., frame.width):
             corridors, reason = [interval], "clear_receiving_exit"
+
+        if geometry_corrections is not None:
+            edit = geometry_corrections.corridor(flight, frame, interval, bands, corridors,
+                                                 flight_counts[flight["ifc_global_id"]] == 1)
+            if edit is not None:
+                flight = {**flight,
+                          "automatic_corridor_candidate": {"intervals_m": corridors or [[0., frame.width]],
+                                                           "reason": reason, "rail_entity_ids": rail_ids},
+                          "engineering_corridor_uid": edit["uid"], "engineering_corridor_revision": edit["revision"]}
+                corridors, reason = edit["payload"]["intervals_m"], "engineering_corridor_set"
 
         if corridors:
             pieces = [_corridor_piece(flight, frame, ab, index, len(corridors), reason, rail_ids)

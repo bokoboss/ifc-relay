@@ -1694,7 +1694,7 @@ window.IFCViewer = {
   },
 
   // Centre the plan on (x, y) of the current plan level and ring it (review queue).
-  focusPlanPoint(x, y, radius = 1.5, halfHeight = 9, { edge, surfaceOutline, approachOutline } = {}) {
+  focusPlanPoint(x, y, radius = 1.5, halfHeight = 9, { edge, surfaceOutline, approachOutline, outlines = [] } = {}) {
     ++planFitEpoch; // explicit user focus wins over pending enter/level auto-fit
     requestRender();
     if (!planActive) return false;
@@ -1709,6 +1709,10 @@ window.IFCViewer = {
     if (surfaceOutline?.length >= 3) focusGroup.add(outline(surfaceOutline, z, 0x1f8a70, 0));
     if (approachOutline?.length >= 3) focusGroup.add(outline(approachOutline, z, 0x1f8a70, 0.3));
     if (edge?.length === 2) focusGroup.add(outline(edge, z, 0xc0392b, 0));
+    const colors = { clear: 0x1f8a70, excess: 0xc8743f, protected: 0xc0392b };
+    for (const [polygon, role] of outlines) {
+      if (polygon.length >= 3) focusGroup.add(outline(polygon, z, colors[role], role === 'protected' ? 0 : .18));
+    }
     const cx = Number(x), cz = -Number(y);
     orthoHalfHeight = Math.max(halfHeight, radius * 3);
     orthoCamera.zoom = 1;

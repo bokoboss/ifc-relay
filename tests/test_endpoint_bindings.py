@@ -152,10 +152,14 @@ def test_approved_walkable_surface_is_pinned_to_the_edit_revision(client, tmp_pa
 
     params = {"expected_uid": floor["uid"], "expected_revision": floor["revision"],
               "expected_source_sha256": pending["sha256"]}
+    guarded = client.delete(f"/api/edits/{floor['id']}", params=params)
+    assert guarded.status_code == 409 and guarded.json()["detail"]["dependent_edit_uids"] == [binding["uid"]]
+    params["expected_dependents"] = [binding["uid"]]
     client.delete(f"/api/edits/{floor['id']}", params=params).raise_for_status()
     regenerated = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
     assert regenerated["ifc_semantic"]["engineering_edit_outcomes"][binding["uid"]]["state"] == "stale"
     assert regenerated["vertical_connections"][0]["endpoint_support"]["end"]["status"] == "unresolved"
+    assert regenerated["ifc_semantic"]["correction_impact"]["invalidated_edits"][0]["uid"] == binding["uid"]
 
 
 def test_anchor_roots_cannot_stand_in_for_the_selected_end_component():

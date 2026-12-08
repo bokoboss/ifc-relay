@@ -50,10 +50,18 @@ An endpoint review identifies the IFC flight and its lower or upper end. The ins
 
 The workbench records confirmation, application, and diagnostic resolution independently. A current connection to some other exit-rooted network cannot verify the selected receiving surface. An unresolved binding remains an initialization check. Draft export keeps its own Geometry Engine readiness decision.
 
-### A5.3 and release follow-ups
+## Corridor and barrier corrections
 
-- R3 · Report the broader effects of a correction on adjacent geometry and readiness.
-- R4 · Extend spatial sub-identities to isolated walking zones that share IFC slab membership. Endpoint receiving surface components already use their exact outlines as spatial evidence.
-- R5 · Define project-state versioning, migration, and downgrade behavior before the A5 release. Cover both versioned correction types.
+Corridor sets use ordered lateral intervals in metres across the source flight. A preview exposes the verified clear bands. Each accepted interval respects the source width, stair side strips, both endpoint approaches, and obstructions in the inclined walking band. Effective obstacle heights are checked in world coordinates, including manual obstacles authored on other levels. The stair output keeps the automatic candidate and the applied engineering edit.
+
+A railing projection clip applies to one railing and one stable level. The mask is bounded by the exported footprint and can remove only portions proven to lie outside the buffered source mesh projection. Rail coverage and continuations outside that mask are preserved. Physical railing diagnostics use the original source mesh inventory even if a clip removes every exported piece.
+
+Regeneration compares findings against the previous generation. The impact report identifies intended outcomes, other findings that cleared, new findings, and edits that became stale. A comparison involving other input changes is labeled accordingly. Editing or removing an approved walkable area requires reviewing the current list of dependent endpoint bindings.
+
+Isolated areas on the same source slab use a canonical spatial witness in their issue identity. An exact duplicate or an ambiguous level binding remains inactive. Earlier area edits retain their evidence checks.
+
+### Release hardening follow-up
+
+R5 · Define project-state versioning, migration, and downgrade behavior for all versioned correction types.
 
 R2 remains a conservative fingerprint policy. A source or dependency change can require an engineer to review and confirm the binding again.

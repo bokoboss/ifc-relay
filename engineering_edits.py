@@ -63,6 +63,30 @@ class EndpointBindCreate(EditContext):
     payload: EndpointPayload
 
 
+class CorridorPayload(StrictRecord):
+    intervals_m: list[tuple[Annotated[float, Field(strict=True, allow_inf_nan=False)],
+                            Annotated[float, Field(strict=True, allow_inf_nan=False)]]] = Field(min_length=1, max_length=20)
+
+
+class CorridorSetCreate(EditContext):
+    schema_version: Literal[1]
+    kind: Literal["corridor_set"]
+    request_id: Text
+    issue_id: Digest
+    payload: CorridorPayload
+
+
+class BarrierClipCreate(EditContext):
+    schema_version: Literal[1]
+    kind: Literal["barrier_projection_clip"]
+    request_id: Text
+    issue_id: Digest
+    payload: AreaPayload
+
+
+EngineeringCreate = EngineeringEditCreate | EndpointBindCreate | CorridorSetCreate | BarrierClipCreate
+
+
 def is_engineering(edit: dict[str, Any]) -> bool:
     return "schema_version" in edit
 
@@ -108,7 +132,8 @@ def edits_conflict(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return left["issue_id"] == right["issue_id"] or (
         left["kind"] == right["kind"] == "walkable"
         and left["target"]["level_ref"] == right["target"]["level_ref"]
-        and Polygon(left["payload"]["polygon"]).intersection(Polygon(right["payload"]["polygon"])).area > AREA_EPS
+        and (left["target"]["witness"] == right["target"]["witness"]
+             or Polygon(left["payload"]["polygon"]).intersection(Polygon(right["payload"]["polygon"])).area > AREA_EPS)
     )
 
 
@@ -180,8 +205,9 @@ class AreaEvidence:
             target = {"level_ref": ref, "source_global_ids": source_ids, "witness": geometry_signature(zone),
                       "reference_point": [point.x, point.y] if point is not None else None}
             center = zone.representative_point()
-            issue_id = digest(["isolated_zone", ref, source_ids])
-            rows.append({"id": issue_id, "kind": "isolated_zone", "target": target,
+            legacy_id = digest(["isolated_zone", ref, source_ids])
+            issue_id = digest(["isolated_zone", ref, source_ids, target["witness"]])
+            rows.append({"id": issue_id, "legacy_id": legacy_id, "kind": "isolated_zone", "target": target,
                          "target_fingerprint": self.fingerprint(key, target) if ref else None,
                          "level_key": key, "point": [center.x, center.y], "area_m2": round(zone.area, 2),
                          "editable": bool(source_ids and ref and self.ref_counts[digest(ref)] == 1

@@ -82,7 +82,7 @@ function setPlanToolAndHint(next, { cancelPending = true } = {}) {
     setMessage('ยกเลิกรูปทรงที่รอยืนยันก่อนเปลี่ยนเครื่องมือ');
   }
   planTool = next || 'select';
-  if (planTool !== 'walkable') issueAreaDraft = null;
+  if (issueAreaDraft && planTool !== issueAreaDraft.tool) issueAreaDraft = null;
   planDraftVertices = 0;
   document.querySelectorAll('.plan-tool[data-tool]').forEach(b =>
     b.classList.toggle('active', b.dataset.tool === planTool));
@@ -104,7 +104,8 @@ window.addEventListener('plan-measure', event => {
 });
 
 const EDIT_KIND_TH = { walkable: 'พื้นที่เดินเพิ่ม', obstacle: 'สิ่งกีดขวางเพิ่ม', passage: 'ทางผ่าน',
-  exit: 'ทางออก', endpoint_bind: 'จุดเชื่อมปลายบันได' };
+  exit: 'ทางออก', endpoint_bind: 'จุดเชื่อมปลายบันได', corridor_set: 'ช่วงเดินบนบันได',
+  barrier_projection_clip: 'ตัดส่วนฉายราว' };
 // F-19: what the last pedestrian-model run did with each edit
 const EDIT_REVIEW_TH = {
   applied: 'ใช้แล้ว',
@@ -122,9 +123,11 @@ let issueAreaDraft = null;
 const editHistory = { undo: [], redo: [] };
 
 function startIssueAreaEdit(issue, gate) {
-  setPlanToolAndHint('walkable');
-  issueAreaDraft = { issue, generation: gate.generation, source: gate.source_sha256 };
-  refreshPlanHint('วาดให้ทับพื้นที่ที่ต้องเชื่อม จากนั้นระบุหลักฐาน');
+  const tool = issue.kind === 'barrier_projection_clip' ? 'obstacle' : 'walkable';
+  setPlanToolAndHint(tool);
+  issueAreaDraft = { issue, tool, generation: gate.generation, source: gate.source_sha256 };
+  refreshPlanHint(tool === 'obstacle' ? 'วาดหน้ากากในพื้นที่ส่วนฉายสีส้ม'
+    : 'วาดให้ทับพื้นที่ที่ต้องเชื่อม จากนั้นระบุหลักฐาน');
 }
 
 function updateUndoButtons() {
@@ -157,6 +160,7 @@ function saveHistory() {
 
 function editShape(edit) {
   if (edit.kind === 'endpoint_bind') return { receiving_surface_id: edit.payload.receiving_surface_id };
+  if (edit.kind === 'corridor_set') return { intervals_m: edit.payload.intervals_m };
   return {
     polygon: (edit.polygon || []).map(point => [...point]),
     shape_type: edit.shape_type || 'polygon',
@@ -305,7 +309,8 @@ async function saveEdit(shape, { record = true } = {}) {
       if (gate.source_sha256 !== previous.current_source_sha256)
         throw new Error('ไฟล์ IFC เปลี่ยนแล้ว · เปิดรายการตรวจใหม่');
       const issue = gate.items.flatMap(item => item.targets || [])
-        .find(target => target.id === previous.issue_id);
+        .find(target => target.id === previous.issue_id || (target.legacy_id === previous.issue_id
+          && target.target_fingerprint === previous.target_fingerprint));
       const surface = issue?.surfaces?.find(item => item.id === previous.payload.receiving_surface_id);
       const binding = previous.kind === 'endpoint_bind' ? surface : issue;
       if (!binding?.editable || binding.target_fingerprint !== previous.target_fingerprint)
@@ -343,7 +348,14 @@ async function removeEdit(edit, { record = true } = {}) {
     expected_revision: String(edit.revision ?? 1),
   });
   if (edit.schema_version) params.set('expected_source_sha256', edit.current_source_sha256);
-  const result = await api(`/api/edits/${encodeURIComponent(edit.id)}?${params}`, { method: 'DELETE' });
+  for (const uid of confirmDependentEdits(edit)) params.append('expected_dependents', uid);
+  let result;
+  try {
+    result = await api(`/api/edits/${encodeURIComponent(edit.id)}?${params}`, { method: 'DELETE' });
+  } catch (error) {
+    if (error.detail?.code === 'dependencies') await refreshEdits();
+    throw error;
+  }
   renderEdits(result.edits);
   markSemanticStale();
   scheduleAutoPrepare({ force: !!edit.schema_version });
@@ -357,16 +369,30 @@ async function removeEdit(edit, { record = true } = {}) {
 const asShape = (edit, historyStep) => ({
   tool: edit.kind, level_key: edit.level_key,
   polygon: edit.polygon, shape_type: edit.shape_type || 'polygon',
+  intervals_m: edit.payload?.intervals_m,
   ...(edit.schema_version ? { restoreEngineering: edit, historyStep } : {}),
 });
 
 function issueRequest(shape, draft, confirmation, requestId = crypto.randomUUID()) {
   const surface = shape.endpointSurface;
-  return { schema_version: 1, kind: surface ? 'endpoint_bind' : 'walkable', request_id: requestId,
+  const kind = surface ? 'endpoint_bind' : draft.issue.kind === 'isolated_zone' ? 'walkable' : draft.issue.kind;
+  const payload = kind === 'endpoint_bind' ? { receiving_surface_id: surface.id }
+    : kind === 'corridor_set' ? { intervals_m: shape.intervals_m }
+      : { polygon: shape.polygon, shape_type: shape.shape_type };
+  return { schema_version: 1, kind, request_id: requestId,
     issue_id: draft.issue.id, target_fingerprint: (surface || draft.issue).target_fingerprint,
-    expected_generation: draft.generation, expected_source_sha256: draft.source,
-    payload: surface ? { receiving_surface_id: surface.id }
-      : { polygon: shape.polygon, shape_type: shape.shape_type }, confirmation };
+    expected_generation: draft.generation, expected_source_sha256: draft.source, payload, confirmation };
+}
+
+function confirmDependentEdits(edit) {
+  const current = lastEdits.find(item => item.uid === edit.uid) || edit;
+  const dependents = current.dependent_edit_uids || [];
+  if (dependents.length) {
+    const names = dependents.map(uid => lastEdits.find(item => item.uid === uid)?.id || uid);
+    if (!window.confirm(`การเปลี่ยนพื้นที่เดินนี้อาจทำให้จุดเชื่อมปลายบันได ${names.join(', ')} ต้องตรวจใหม่ · ดำเนินการต่อหรือไม่?`))
+      throw new Error('ยกเลิกการเปลี่ยนพื้นที่เดิน');
+  }
+  return dependents;
 }
 
 // Public internal helper for future B3/B4/B5 plan manipulation: one PATCH per
@@ -403,6 +429,8 @@ async function updateEditGeometry(edit, polygon, {
       expected_generation: gate.generation, expected_source_sha256: gate.source_sha256,
       target_fingerprint: edit.target_fingerprint, confirmation: { actor, rationale, evidence_refs },
     };
+    if (!sameEditShape(edit, { ...edit, polygon, shape_type: shapeType || previousType }))
+      body.expected_dependents = confirmDependentEdits(edit);
   }
   const result = await api(`/api/edits/${encodeURIComponent(edit.id)}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -540,7 +568,7 @@ async function redoEdit() {
 function showConfirm(shape) {
   pendingShape = { ...shape,
     shape_type: shape.shape_type || (planShapeKind === 'poly' ? 'polygon' : 'rectangle') };
-  if (shape.tool === 'walkable' && issueAreaDraft?.issue.level_key === Number(shape.level_key)) {
+  if (shape.tool === issueAreaDraft?.tool && issueAreaDraft.issue.level_key === Number(shape.level_key)) {
     pendingShape.issueDraft = issueAreaDraft;
     pendingShape.requestId = crypto.randomUUID();
   }
@@ -557,6 +585,14 @@ function showEndpointConfirm(issue, surface, gate) {
   renderPlanConfirm(`${END_TH[issue.end]} → ${levelNameOf(surface.level_key)} · ${surface.effective_z.toFixed(3)} ม.`);
 }
 
+function showCorridorConfirm(issue, intervals, gate) {
+  setPlanToolAndHint('select');
+  focusGeometryIssue(issue, intervals);
+  pendingShape = { tool: 'corridor_set', intervals_m: intervals, requestId: crypto.randomUUID(),
+    issueDraft: { issue, generation: gate.generation, source: gate.source_sha256 } };
+  renderPlanConfirm(`ช่วงเดิน ${intervals.map(([lo, hi]) => `${lo}–${hi}`).join(' · ')} ม.`);
+}
+
 function renderPlanConfirm(summary) {
   document.getElementById('planConfirmText').textContent = summary;
   document.getElementById('engineeringConfirmation').classList.toggle('hidden', !pendingShape.issueDraft);
@@ -567,7 +603,7 @@ function renderPlanConfirm(summary) {
 }
 
 function hideConfirm() {
-  if (pendingShape?.endpointSurface) viewer()?.clearFocus();
+  if (pendingShape?.endpointSurface || pendingShape?.intervals_m) viewer()?.clearFocus();
   pendingShape = null;
   document.getElementById('planConfirm').classList.add('hidden');
 }
@@ -702,11 +738,12 @@ let selectedManualEditUid = null;
 
 function focusManualEditFromList(edit) {
   if (!edit?.uid || !currentSemantic) return;
-  if (edit.kind === 'endpoint_bind') {
-    const issues = currentSemantic.ifc_semantic?.engineering_endpoint_issues || [];
+  if (edit.schema_version && edit.kind !== 'walkable') {
+    const type = { endpoint_bind: 'endpoint', corridor_set: 'corridor', barrier_projection_clip: 'barrier' }[edit.kind];
+    const issues = currentSemantic.ifc_semantic?.[`engineering_${type}_issues`] || [];
     const issue = issues.find(target => target.id === edit.issue_id);
     if (issue) inspectEngineeringIssue(issue);
-    else focusIdentity({ kind: 'source', guid: edit.target.flight_global_id });
+    else focusIdentity({ kind: 'source', guid: edit.target.flight_global_id || edit.target.barrier_global_id });
     return;
   }
   const levels = planLevels();
@@ -747,7 +784,7 @@ function renderEdits(edits) {
   const list = Array.isArray(edits) ? edits : [];
   lastEdits = list;
   viewer()?.setManualEdits(list.filter(edit => edit.polygon && (!edit.schema_version
-    || (edit.level_key != null && !['stale', 'conflict'].includes(edit.review?.state)))));
+    || (edit.kind === 'walkable' && edit.level_key != null && !['stale', 'conflict'].includes(edit.review?.state)))));
   renderEngineeringInspector();
   const section = document.getElementById('editsSection');
   const root = document.getElementById('editsList');
@@ -780,7 +817,8 @@ function renderEdits(edits) {
     });
     const shownLevel = review.state === 'rebound' && review.level_key != null
       ? `${levelName(edit.level_key)} → ${levelName(review.level_key)}` : levelName(edit.level_key);
-    const size = edit.polygon ? shapeBoundsLabel(edit.polygon) : END_TH[edit.target.end];
+    const size = edit.polygon ? shapeBoundsLabel(edit.polygon)
+      : edit.kind === 'corridor_set' ? `${edit.payload.intervals_m.length} ช่วง` : END_TH[edit.target.end];
     row.innerHTML = `<span class="edit-kind">${escapeHtml(edit.id)} · ${escapeHtml(EDIT_KIND_TH[edit.kind] || edit.kind)}</span>` +
       `<span>${escapeHtml(shownLevel)} · ${escapeHtml(size)}</span>` +
       `<span class="edit-review edit-review-${escapeHtml(review.state)}" title="${escapeHtml(review.detail || '')}">` +
@@ -810,7 +848,7 @@ function renderEdits(edits) {
       }
     });
     row.appendChild(del);
-    if ((edit.shape_type || 'polygon') === 'rectangle') {
+    if ((edit.shape_type || 'polygon') === 'rectangle' && edit.kind !== 'barrier_projection_clip') {
       row.classList.add('has-convert');
       // B5 conversion is a deliberate two-click action, not a side-effect of
       // selecting or resizing a rectangle. No IFC data or UID is recreated.

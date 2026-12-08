@@ -73,7 +73,7 @@ def _projection(points):
     return MultiPoint([p[:2] for p in points]).convex_hull
 
 
-def railing_interference(levels, areas, flights, obstacles, meshes):
+def railing_interference(levels, areas, flights, obstacles, meshes, *, source_rails=None):
     heights = {level["key"]: level["z"] for level in levels}
     voids = defaultdict(list)
     rails = defaultdict(list)
@@ -82,7 +82,9 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
             voids[obstacle["level_key"]].append(Polygon(obstacle["polygon"]))
         if obstacle.get("type") == "IfcRailing":
             rails[obstacle["ifc_entity_id"]].append(obstacle)
-    if not rails:
+    identities = dict(source_rails or {})
+    identities.update({entity: parts[0]["ifc_global_id"] for entity, parts in rails.items()})
+    if not identities:
         return []
 
     targets = flights + [a for a in areas if a.get("generated_level") and a.get("landing_support")]
@@ -95,7 +97,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
         prepare(region)
     tree = STRtree(regions)
     rows = []
-    for entity_id, parts in rails.items():
+    for entity_id, guid in identities.items():
+        parts = rails[entity_id]
         mesh = meshes[entity_id]
         coords = mesh["vertices"]
         vertices = np.asarray(coords).reshape(-1, 3)
@@ -205,7 +208,7 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                 overlap_class = "exported_projection_only"
             else:
                 overlap_class = "no_positive_area_overlap"
-            rows.append({"source_global_id": parts[0]["ifc_global_id"], "target_key": target["key"],
+            rows.append({"source_global_id": guid, "target_key": target["key"],
                          "target_type": "flight" if "start_level" in target else "generated_landing",
                          "target_source_global_ids": target.get("ifc_source_global_ids") or [target.get("ifc_global_id")],
                          "target_levels": target_levels,
