@@ -1244,10 +1244,10 @@ def build_semantic_model(
             continue
         links = linked_bindings.get(edit["uid"], [])
         if not connectivity.get("error") and links and all(links):
-            outcome.update(issue_state="resolved", detail="The stair links to the selected receiving surface.")
+            outcome.update(issue_state="resolved", detail="The bound end touches the selected receiving component.")
         else:
             target = edit["target"]
-            outcome["detail"] = "A current graph link to the selected receiving surface is unverified."
+            outcome["detail"] = "Contact between the bound end and the selected receiving component is unverified."
             diag("stair_endpoint_unresolved", [target["flight_global_id"]], end=target["end"],
                  reason="selected_receiving_link_unverified", source_z=target["source_z"])
     engineering_outcomes.update(bindings.outcomes)

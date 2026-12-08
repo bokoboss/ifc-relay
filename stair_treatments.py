@@ -167,12 +167,12 @@ def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindi
             support["end"]["tread_fallback"] = evidence
 
         if endpoint_bindings is not None:
-            flight, engineering_end = endpoint_bindings.refine(
+            flight, engineering_interval = endpoint_bindings.refine(
                 flight, source_flight, frame, meshes[flight["ifc_entity_id"]], bands, _end_clearance,
             )
             support = flight["endpoint_support"]
-            if engineering_end:
-                interval = (0., frame.width)
+            if engineering_interval is not None:
+                interval = engineering_interval
 
         corridors, reason, rail_ids, slots = None, "no_continuous_rail", [], []
         if flight["direction_status"] == "derived_from_geometry" and bands.rails:

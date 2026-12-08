@@ -60,13 +60,11 @@ class EndpointBindings:
             level_z, surface_z = bands.z[key], float(surface["z"])
             offset = surface_z - level_z
             effective = shape.intersection(bands.floors.get(key, Polygon()))
-            contact = effective.buffer(EDGE_NUMERIC_M).intersection(edge).length
-            receiving = effective.intersection(probe)
             locator = {"level_ref": ref, "source_global_id": surface["global_id"],
                        "dependency": surface.get("dependency"), "surface_geometry": digest(geometry_signature(shape))}
             surface_id = digest(locator)
             reason = None
-            obstructions = []
+            clear = None
             if ref is None or flight["direction_status"] != "derived_from_geometry":
                 reason = "unverified_source_or_level"
             elif max(source_z, surface_z, level_z) - min(source_z, surface_z, level_z) > SURFACE_MATCH_TOLERANCE:
@@ -74,28 +72,36 @@ class EndpointBindings:
             elif key == flight[f"{other}_level"] or (side == "start" and surface_z >= other_z) or (
                     side == "end" and surface_z <= other_z):
                 reason = "incompatible_flight_levels"
-            elif contact < MIN_EDGE_CONTACT * edge.length or receiving.area <= AREA_EPS:
-                reason = "insufficient_selected_surface_contact"
-            elif len([part for part in polygon_components(receiving) if part.area > AREA_EPS]) != 1:
-                reason = "ambiguous_source_or_surface"
             else:
                 candidate_flight = {**flight, f"{side}_level": key, f"{side}_z_offset": offset}
                 clear, obstructions = clearance(bands, candidate_flight, frame, side, (0., frame.width),
-                                                physical_levels=True)
+                                                physical_levels=True, limit_sides=side == "end")
                 if clear is None:
                     reason = "approach_obstructed" if obstructions else "no_clear_receiving_approach"
+            lo, hi = clear or (0., frame.width)
+            receiving_edge = LineString([frame.point(x, lo), frame.point(x, hi)])
+            contact = effective.buffer(EDGE_NUMERIC_M).intersection(receiving_edge).length
+            receiving = effective.intersection(frame.world(box(left, lo, right, hi)))
+            if reason is None:
+                if contact < MIN_EDGE_CONTACT * receiving_edge.length or receiving.area <= AREA_EPS:
+                    reason = "insufficient_selected_surface_contact"
+                elif len([part for part in polygon_components(receiving) if part.area > AREA_EPS]) != 1:
+                    reason = "ambiguous_source_or_surface"
             target = {"flight_global_id": flight["ifc_global_id"], "end": side,
                       "edge": list(map(list, edge.coords)), "source_z": source_z, "receiving": locator}
-            fingerprint = self.evidence.fingerprint(key, {
+            fingerprint_evidence = {
                 "binding": target, "flight_geometry": source_fingerprint,
                 "receiving_z": surface_z, "bottom_z": surface.get("bottom_z"),
                 "receiving_parent": surface.get("parent_guid"), "approach": geometry_signature(receiving),
-            }) if ref is not None else None
+            }
+            if clear is not None and clear != (0., frame.width):
+                fingerprint_evidence["clear_interval_m"] = clear
+            fingerprint = self.evidence.fingerprint(key, fingerprint_evidence) if ref is not None else None
             rows.append({"id": surface_id, "source_global_id": surface["global_id"], "dependency": surface.get("dependency"),
                          "level_key": key, "surface_z": surface_z, "effective_z": surface_z,
                          "offset": offset, "contact_m": round(contact, 6), "reason": reason,
                          "editable": reason is None, "target": target, "target_fingerprint": fingerprint,
-                         "approach_wkb": geometry_signature(receiving),
+                         "approach_wkb": geometry_signature(receiving), "clear_interval_m": clear,
                          "outline": list(shape.exterior.coords)[:-1],
                          "approach_outline": list(receiving.exterior.coords)[:-1] if receiving.geom_type == "Polygon" else []})
         counts = Counter(row["id"] for row in rows)
@@ -107,8 +113,8 @@ class EndpointBindings:
     def refine(self, flight, source_flight, frame, mesh, bands, clearance):
         guid = flight.get("ifc_global_id")
         if not guid:
-            return flight, False
-        engineering_end = False
+            return flight, None
+        engineering_interval = None
         source_fingerprint = None
         for side in ("start", "end"):
             automatic = flight["endpoint_support"][side]
@@ -149,11 +155,12 @@ class EndpointBindings:
                            "delta_z": surface["effective_z"] - source_z, "contact_length_m": surface["contact_m"],
                            "engineering_edit_uid": edit["uid"], "engineering_edit_revision": edit["revision"],
                            "receiving_surface_id": surface["id"], "receiving_approach_wkb": surface["approach_wkb"],
-                           "automatic_candidate": automatic}
+                           "automatic_candidate": automatic, "clear_interval_m": list(surface["clear_interval_m"])}
                 flight = {**flight, f"{side}_level": surface["level_key"], f"{side}_z_offset": surface["offset"],
                           "level_match": {**flight["level_match"], side: "engineering_bound"},
                           "endpoint_support": {**flight["endpoint_support"], side: support}}
                 outcome.update(state="applied", issue_state="open", level_key=surface["level_key"],
                                detail="Waiting for a graph link to the selected receiving surface.")
-                engineering_end |= side == "end"
-        return flight, engineering_end
+                if side == "end":
+                    engineering_interval = surface["clear_interval_m"]
+        return flight, engineering_interval

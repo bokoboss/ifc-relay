@@ -56,3 +56,25 @@ def test_endpoint_binding_ui_survives_reload_and_inverse_actions(page, server, t
     assert restored["uid"] != binding["uid"]
     assert restored["confirmation"]["binding_sha256"] == binding["confirmation"]["binding_sha256"]
     assert page.errors == []
+
+
+def test_endpoint_inspector_clears_removed_source_after_regeneration(page, server, tmp_path):
+    b, flight, lower, upper = endpoint_building(supported_start=True)
+    _open(page, b.write(tmp_path / "removed-endpoint.ifc"))
+    for source in (flight, lower, upper):
+        assert page.request.post(server + "/api/selection",
+                                  data={"global_id": source.GlobalId, "status": "include"}).ok
+    page.click("#generateSemanticBtn")
+    page.wait_for_selector("#gateSection:not(.hidden)", state="attached")
+    _dock(page, "issues")
+    row = page.locator('#gateList [data-item="stair_endpoint_review"]')
+    row.locator("summary").click()
+    row.locator('li', has_text="ปลายบน").locator(".gate-locate").click()
+    inspector = page.locator("#engineeringIssueInspector")
+    assert inspector.is_visible()
+    assert page.request.post(server + "/api/selection",
+                             data={"global_id": flight.GlobalId, "status": "exclude"}).ok
+    page.click("#generateSemanticBtn")
+    page.wait_for_function("!preparing && !validateBtn.disabled")
+    assert not inspector.is_visible()
+    assert not page.locator("#endpointPreviewBtn").count()

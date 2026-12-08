@@ -227,9 +227,22 @@ function renderGate(gate) {
   const open = new Set([...root.querySelectorAll('details[open]')].map(d => d.dataset.item));
   root.innerHTML = '';
   if (!gate) return;
-  const currentIssue = gate.items.flatMap(item => item.targets || [])
-    .find(issue => issue.id === activeEngineeringIssue?.id);
-  if (currentIssue) activeEngineeringIssue = currentIssue;
+  if (activeEngineeringIssue?.kind === 'stair_endpoint') {
+    const endpoints = currentSemantic?.ifc_semantic?.engineering_endpoint_issues || [];
+    const fresh = endpoints.filter(issue => issue.id === activeEngineeringIssue.id);
+    if (pendingShape?.endpointSurface && pendingShape.issueDraft.generation !== gate.generation) hideConfirm();
+    if (fresh.length === 1) {
+      const finding = gate.items.flatMap(item => item.targets || []).find(issue => issue.id === fresh[0].id);
+      activeEngineeringIssue = finding || fresh[0];
+    } else {
+      clearEngineeringInspector();
+      document.getElementById('emptyInspector').classList.remove('hidden');
+    }
+  } else {
+    const currentIssue = gate.items.flatMap(item => item.targets || [])
+      .find(issue => issue.id === activeEngineeringIssue?.id);
+    if (currentIssue) activeEngineeringIssue = currentIssue;
+  }
   renderEngineeringInspector();
   const order = { block: 0, check: 1, info: 2 };
   for (const item of [...gate.items].sort((a, b) => order[a.policy] - order[b.policy])) {

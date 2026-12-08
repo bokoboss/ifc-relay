@@ -66,6 +66,8 @@ def test_start_and_end_bind_to_surveyed_receiving_surfaces(client, tmp_path, gen
     middle_gate = evaluate_gate(middle, {"build_allowed": True, "readback": {"passed": True}})["verification"]
     assert middle_gate["export_ready"] and not middle_gate["initialization_ready"]
     assert "stair_endpoint_review" in middle_gate["initialization_blockers"]
+    assert middle["ifc_semantic"]["engineering_edit_outcomes"][start["uid"]]["issue_state"] == "resolved"
+    assert middle["ifc_semantic"]["connectivity"]["stairs_linked"] == 0
     second = request_for_endpoint(client, middle, "end", building[3].GlobalId)
     end = client.post("/api/edits", json=second).raise_for_status().json()["edit"]
     after = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
@@ -93,6 +95,26 @@ def test_invalid_receiving_evidence_cannot_be_confirmed(client, tmp_path, case, 
     response = client.post("/api/edits", json=request)
     assert response.status_code == 400 and response.json()["detail"]["code"] == reason
     assert client.get("/api/edits").json()["edits"] == []
+
+
+@pytest.mark.parametrize("width", [0, .4, 2])
+def test_upper_binding_checks_obstruction_over_flight_and_keeps_clear_width(client, tmp_path, width):
+    building = endpoint_building(supported_start=True)
+    b, flight, lower, upper = building
+    if width:
+        b.box("IfcWall", 2.6, -.1, 2.95, width, 1.5, 4.0, b.storeys[1])
+    before = prepare_endpoints(client, building, tmp_path / "overhang.ifc")
+    request = request_for_endpoint(client, before, "end", upper.GlobalId)
+    response = client.post("/api/edits", json=request)
+    if width == 2:
+        assert response.status_code == 400 and response.json()["detail"]["code"] == "approach_obstructed"
+        assert before["vertical_connections"][0]["endpoint_support"]["end"]["status"] == "unresolved"
+        return
+    edit = response.raise_for_status().json()["edit"]
+    semantic = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
+    [output] = semantic["vertical_connections"]
+    assert output["width"] == pytest.approx(2 - width, abs=.035)
+    assert semantic["ifc_semantic"]["engineering_edit_outcomes"][edit["uid"]]["issue_state"] == "resolved"
 
 
 def test_approved_walkable_surface_is_pinned_to_the_edit_revision(client, tmp_path):

@@ -163,13 +163,10 @@ def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None
     for vc in model.get("vertical_connections", []):
         bottom, top = _ends(vc)
         hits = []
-        engineering_uids = []
         reasons = {}
         for end, geom in (("start", bottom), ("end", top)):
             key = int(vc[f"{end}_level"])
             support = vc.get("endpoint_support", {}).get(end, {})
-            if support.get("engineering_edit_uid"):
-                engineering_uids.append(support["engineering_edit_uid"])
             support_key = int(support.get("level_key", key))
             if support.get("status") == "unresolved":
                 hit, reason = [], support.get("reason", "unsupported_endpoint")
@@ -195,10 +192,9 @@ def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None
                             hit = []
             hits.append(hit)
             reasons[end] = reason
+            if bindings_out is not None and support.get("engineering_edit_uid"):
+                bindings_out.setdefault(support["engineering_edit_uid"], []).append(bool(hit))
         a, b = hits
-        if bindings_out is not None:
-            for uid in engineering_uids:
-                bindings_out.setdefault(uid, []).append(bool(a and b))
         if not a or not b:
             dangling.append({"key": vc.get("key"), "ifc_global_id": vc.get("ifc_global_id"),
                              **({"stair_output_identity": identity} if (identity := corridor_identity(vc)) else {}),
