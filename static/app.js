@@ -380,13 +380,17 @@ function viewer() {
   return window.IFCViewer || null;
 }
 
+function gateAllowsBuild(gate) {
+  return gate?.verification?.export_ready === true;
+}
+
 function setExportReady(ready) {
   downloadSemanticTopBtn.disabled = !ready;
   downloadEngineTopBtn.disabled = !ready;
   validateBtn.disabled = !ready;
   exportEngineBtn.disabled = !ready;
   // Build is refused only when the Engine cannot build the model.
-  buildViswalkBtn.disabled = !ready || currentGate?.verification?.export_ready !== true;
+  buildViswalkBtn.disabled = !ready || !gateAllowsBuild(currentGate);
   if (!ready) {
     currentGate = null;
     document.getElementById('gateSection')?.classList.add('hidden');

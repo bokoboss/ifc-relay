@@ -239,12 +239,12 @@ function renderGate(gate) {
   summary.className = `gate-summary ${gate.passed ? 'ok' : 'warn'}`;
   summary.textContent = !gate.passed
     ? `สร้างไฟล์ไม่ได้ · Geometry Engine สร้างไฟล์จากโมเดลนี้ไม่ได้ (${gate.blocked.length} รายการ)`
-    : gate.verification?.export_ready !== true
+    : !gateAllowsBuild(gate)
       ? 'ตรวจ Geometry เพื่อยืนยันความพร้อมสร้างไฟล์'
       : gate.to_check.length
       ? `สร้างไฟล์ได้ · มี ${gate.to_check.length} เรื่องที่ต้องตรวจ/แก้ใน Viswalk (บันทึกเป็น checklist ข้างไฟล์ .inpx)`
       : 'สร้างไฟล์ได้ · ยังต้องตรวจผลใน Viswalk ก่อนใช้งาน';
-  buildViswalkBtn.disabled = gate.verification?.export_ready !== true || validationBusy || buildBusy;
+  buildViswalkBtn.disabled = !gateAllowsBuild(gate) || downloadSemanticTopBtn.disabled || validationBusy || buildBusy;
 }
 
 function renderValidation(result) {
@@ -351,7 +351,6 @@ validateBtn.addEventListener('click', async () => {
     renderValidation(result);
     const gate = await refreshGate();
     dock.select((result.severity_counts?.error || 0) ? 'build' : 'checks');
-    buildViswalkBtn.disabled = gate?.verification?.export_ready !== true;
     const c = result.severity_counts || {};
     // "Engine passed" is not "model verified" (UX-01): say which one this is.
     setMessage((c.error || 0)
@@ -363,9 +362,10 @@ validateBtn.addEventListener('click', async () => {
     setMessage(`ตรวจ Geometry ไม่สำเร็จ: ${error.message}`);
   } finally {
     validationBusy = false;
-    validateBtn.disabled = false;
+    const semanticReady = !downloadSemanticTopBtn.disabled;
+    validateBtn.disabled = !semanticReady;
     validateBtn.removeAttribute('aria-busy');
-    buildViswalkBtn.disabled = !(currentGate && currentGate.passed) || buildBusy;
+    buildViswalkBtn.disabled = !semanticReady || !gateAllowsBuild(currentGate) || buildBusy;
   }
 });
 

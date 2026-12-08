@@ -71,7 +71,7 @@ buildViswalkBtn.addEventListener('click', async () => {
   let started = false;
   try {
     const gate = await refreshGate({ keepOnTransientError: true });
-    if (!gate?.passed) {
+    if (downloadSemanticTopBtn.disabled || !gateAllowsBuild(gate)) {
       dock.select('checks');
       setMessage('ยังสร้างไฟล์ไม่ได้ · เตรียมโมเดลคนเดินและตรวจ Geometry ให้ตรงกับการเลือกล่าสุด');
       return;
@@ -115,7 +115,7 @@ buildViswalkBtn.addEventListener('click', async () => {
     buildBusy = false;
     const semanticReady = !downloadSemanticTopBtn.disabled;
     validateBtn.disabled = !semanticReady;
-    buildViswalkBtn.disabled = !semanticReady || !currentGate?.passed;
+    buildViswalkBtn.disabled = !semanticReady || !gateAllowsBuild(currentGate);
   }
 });
 
