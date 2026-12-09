@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from version import PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION
+from project_state_schema import ProjectStateError, normalize_project_state
 
 
 def file_sha256(path: Path) -> str:
@@ -188,31 +189,38 @@ class ProjectStateStore:
     take it only to re-read and commit their result.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, legacy_path: Path | None = None):
         self.path = path
+        self.legacy_path = legacy_path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+
+    @staticmethod
+    def _empty() -> dict[str, Any]:
+        return {"schema_version": PROJECT_STATE_VERSION, "upload": None, "analysis": None,
+                "geometry": None, "selection": {"mode": "auto", "overrides": {}},
+                "semantic": None, "build": {"status": "not_ready"}, "manual_edits": []}
+
+    @staticmethod
+    def _load(path: Path) -> dict[str, Any]:
+        def nonfinite(token):
+            raise ProjectStateError(f"Project state contains an invalid number ({token}).")
+
+        try:
+            return normalize_project_state(json.loads(path.read_text(encoding="utf-8"), parse_constant=nonfinite))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ProjectStateError("Project state could not be read. Preserve the file before restoring a backup.") from exc
 
     def read(self) -> dict[str, Any]:
         # Windows readers must close the file before a writer replaces it.
         with self.lock:
             if not self.path.exists():
-                return {
-                    "schema_version": PROJECT_STATE_VERSION,
-                    "upload": None,
-                    "analysis": None,
-                    "geometry": None,
-                    "selection": {
-                        "mode": "auto",
-                        "overrides": {},
-                    },
-                    "semantic": None,
-                    "build": {
-                        "status": "not_ready",
-                    },
-                }
-
-            state = json.loads(self.path.read_text(encoding="utf-8"))
+                if self.legacy_path is None or not self.legacy_path.exists():
+                    return self._empty()
+                state = self._load(self.legacy_path)
+                self.write(state)
+            else:
+                state = self._load(self.path)
 
         # Binding the state to its IFC may hash the file (first read, or after the
         # file changed). That never happens while the state file is being read.
@@ -236,7 +244,7 @@ class ProjectStateStore:
             # file with the other's half-written content.
             tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
             tmp.write_text(
-                json.dumps(state, indent=2, ensure_ascii=False),
+                json.dumps(normalize_project_state(state), indent=2, ensure_ascii=False, allow_nan=False),
                 encoding="utf-8",
             )
             for attempt in range(3):
@@ -252,4 +260,10 @@ class ProjectStateStore:
     def reset(self) -> None:
         with self.lock:
             if self.path.exists():
+                self._load(self.path)   # Never reset an unreadable or future project.
+            elif self.legacy_path is not None and self.legacy_path.exists():
+                self._load(self.legacy_path)
+            if self.legacy_path is not None:
+                self.write(self._empty())
+            elif self.path.exists():
                 self.path.unlink()

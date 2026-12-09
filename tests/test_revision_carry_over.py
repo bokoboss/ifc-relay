@@ -152,7 +152,7 @@ def _c3_edits(client):
         state["semantic"] = {"status": "ready", "stale": False, "path": "old-model.json"}
         state["build"] = {"status": "validated"}
         app_module.store.write(state)
-    return records
+    return app_module.store.read()["manual_edits"]
 
 
 def test_reselect_exact_missing_source_restores_decisions_and_rejects_wrong_carry(client, tmp_path):

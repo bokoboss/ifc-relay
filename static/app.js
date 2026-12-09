@@ -292,6 +292,7 @@ async function refreshWorkflowState() {
 }
 
 function renderWorkflowState(state) {
+  renderInactiveEditNotice(state);
   const semantic = state.semantic || {};
   const build = state.build || {};
   const ready = semantic.status === 'ready';
@@ -324,6 +325,19 @@ function renderWorkflowState(state) {
     el.setAttribute('aria-description', words[steps[step]]);
   }
   document.getElementById('staleBanner').classList.toggle('hidden', !stale);
+}
+
+function renderInactiveEditNotice(state) {
+  const rows = state.inactive_manual_edits || [];
+  document.getElementById('inactiveEditNotice').classList.toggle('hidden', !rows.length);
+  document.getElementById('inactiveEditSummary').textContent =
+    `รายการแก้ไขที่เปิดใช้ไม่ได้ ${rows.length} รายการ · เก็บข้อมูลต้นฉบับไว้`;
+  const list = document.getElementById('inactiveEditList');
+  list.replaceChildren(...rows.map(({ record, reason }) => {
+    const item = document.createElement('li');
+    item.textContent = `${record?.id || '—'} · ${reason}`;
+    return item;
+  }));
 }
 
 document.getElementById('staleRegenerateBtn').addEventListener('click', () => generateSemanticBtn.click());

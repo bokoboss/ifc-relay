@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +27,7 @@ from model_jobs import JobFailed
 from ifc_service import ifcopenshell_version
 from revision_service import compare_project_identity, inspect_project_identity, report_messages
 from project_paths import base_network_path, engine_path, project_root
+from project_state_schema import LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME, ProjectStateError
 from state_store import ProjectStateStore, UploadProof, file_sha256, prove_upload
 from vissim_com import describe as vissim_describe
 from version import APP_VERSION, PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION, versions
@@ -48,7 +49,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
 
-store = ProjectStateStore(RUNTIME_DIR / "project_state.json")
+store = ProjectStateStore(RUNTIME_DIR / PROJECT_STATE_FILENAME, legacy_path=RUNTIME_DIR / LEGACY_STATE_FILENAME)
 
 app = FastAPI(
     title="IFC Relay",
@@ -58,6 +59,11 @@ app = FastAPI(
         "an INPX network for PTV Viswalk through Vissim COM (independent tool, not a PTV product)."
     ),
 )
+
+
+@app.exception_handler(ProjectStateError)
+async def project_state_error(_request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 # ---- Local API hardening (SEC-01) --------------------------------------------
@@ -491,6 +497,8 @@ def _commit_import_state(
         "semantic": None,
         "build": {"status": "not_ready"},
         "manual_edits": edits,
+        **({"inactive_manual_edits": previous["inactive_manual_edits"]}
+           if carry_manual_edits and previous.get("inactive_manual_edits") else {}),
         "previous_correction_semantic": comparison,
     }
 

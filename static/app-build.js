@@ -183,6 +183,7 @@ async function restoreState() {
       api('/api/health'),
       api('/api/project'),
     ]);
+    renderInactiveEditNotice(state);
 
     document.getElementById('healthText').textContent = health.ifcopenshell
       ? `Python ${health.python} · IfcOpenShell ${health.ifcopenshell} · Three ${health.three_vendor_ready ? 'ready' : 'missing'} · Build ${health.vissim_engine_found && health.base_network_found && health.build_adapter_found ? 'ready' : 'missing'}`

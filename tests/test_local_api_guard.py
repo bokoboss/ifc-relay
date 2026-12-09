@@ -41,4 +41,4 @@ def test_subprocess_app_state_uses_the_isolated_runtime():
          "app.store.reset(); print(app.store.path)"],
         cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
     )
-    assert Path(result.stdout.strip()) == Path(os.environ["VBB_RUNTIME_DIR"]) / "project_state.json"
+    assert Path(result.stdout.strip()) == Path(os.environ["VBB_RUNTIME_DIR"]) / "project_state.a5.json"

@@ -8,7 +8,7 @@
 * SUPPORTED_VISSIM         - Vissim release/COM ProgID the build is tested with
 """
 APP_VERSION = "0.6.0"
-PROJECT_STATE_VERSION = "0.6"
+PROJECT_STATE_VERSION = "0.7"
 GEOMETRY_PAYLOAD_VERSION = "0.6"
 SEMANTIC_SCHEMA_VERSION = "0.6.1"
 # Bump when converter output changes, even if the JSON schema stays compatible.

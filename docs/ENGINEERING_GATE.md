@@ -60,8 +60,10 @@ Regeneration compares findings against the previous generation. The impact repor
 
 Isolated areas on the same source slab use a canonical spatial witness in their issue identity. An exact duplicate or an ambiguous level binding remains inactive. Earlier area edits retain their evidence checks.
 
-### Release hardening follow-up
+### Project-state compatibility
 
-R5 · Define project-state versioning, migration, and downgrade behavior for all versioned correction types.
+A5.4 stores schema `0.7` in `project_state.a5.json`. On first open it migrates a supported `project_state.json` snapshot and retains the original byte-for-byte. Valid edits keep their geometry and identities. Legacy records without a UID receive a deterministic UID, and missing revision and shape fields default to revision 1 and polygon. Malformed or unsupported edit records appear in the inactive-edit list with their original contents and a reason. The application refuses to load or reset a project with an unsupported top-level version. Reset starts a blank A5 project and leaves the legacy snapshot available for recovery.
+
+Stop both versions and back up the entire runtime directory before downgrading. Run pinned A4 with a separate `VBB_RUNTIME_DIR` and reopen the original IFC or a known pre-A5 snapshot there. A4 uses `project_state.json` and does not enforce a forward schema check. Keep `project_state.a5.json` and its IFC and generation files together for A5 recovery. Downgrade provides no transfer of A5 engineering decisions, so review and re-enter any required decisions in A4. To resume A5, point A5 back at the preserved runtime.
 
 R2 remains a conservative fingerprint policy. A source or dependency change can require an engineer to review and confirm the binding again.
