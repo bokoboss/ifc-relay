@@ -22,7 +22,8 @@ def moved(tmp_path):
     state = {"upload": {"path": old_source, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()},
              "analysis": {"source_file": old_source},
              "selection": {"overrides": {f"test-{n}": "include" for n in range(70)}},
-             "manual_edits": [{"id": "E1"}],
+             "manual_edits": [{"id": "E1", "kind": "walkable", "level_key": 1,
+                               "polygon": [[0, 0], [1, 0], [0, 1]]}],
              "semantic": {"path": str(old / "semantic" / draft.name), "stale": False},
              "build": {"status": "semantic_ready"}}
     state_file = runtime / "project_state.json"
@@ -41,7 +42,9 @@ def test_restart_recovers_verified_source_and_keeps_old_polygons_draft_only(move
             state = client.get("/api/project").json()
             assert Path(state["upload"]["path"]) == source
             assert state["analysis"]["source_file"] == str(source)
-            assert state["selection"] == original["selection"] and state["manual_edits"] == original["manual_edits"]
+            assert state["selection"] == original["selection"]
+            assert state["manual_edits"][0]["polygon"] == original["manual_edits"][0]["polygon"]
+            assert state["manual_edits"][0]["uid"] and state["manual_edits"][0]["revision"] == 1
             assert app.current_upload_or_404() == source
             assert state["semantic"]["stale"]
             preview = client.get("/api/ifc/semantic?draft=1")
@@ -76,7 +79,7 @@ def test_existing_wrong_original_is_not_bound_to_relocated_state(moved, monkeypa
     wrong.write_bytes(b"a different IFC revision")
     monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
     assert app.current_upload_or_404() == source
-    assert app.store.read()["manual_edits"] == old["manual_edits"]
+    assert app.store.read()["manual_edits"][0]["polygon"] == old["manual_edits"][0]["polygon"]
     source.unlink()
     with TestClient(app.app) as client:
         response = client.post("/api/analyze")

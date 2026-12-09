@@ -71,7 +71,7 @@ buildViswalkBtn.addEventListener('click', async () => {
   let started = false;
   try {
     const gate = await refreshGate({ keepOnTransientError: true });
-    if (!gate?.passed) {
+    if (downloadSemanticTopBtn.disabled || !gateAllowsBuild(gate)) {
       dock.select('checks');
       setMessage('ยังสร้างไฟล์ไม่ได้ · เตรียมโมเดลคนเดินและตรวจ Geometry ให้ตรงกับการเลือกล่าสุด');
       return;
@@ -115,7 +115,7 @@ buildViswalkBtn.addEventListener('click', async () => {
     buildBusy = false;
     const semanticReady = !downloadSemanticTopBtn.disabled;
     validateBtn.disabled = !semanticReady;
-    buildViswalkBtn.disabled = !semanticReady || !currentGate?.passed;
+    buildViswalkBtn.disabled = !semanticReady || !gateAllowsBuild(currentGate);
   }
 });
 
@@ -183,6 +183,7 @@ async function restoreState() {
       api('/api/health'),
       api('/api/project'),
     ]);
+    renderInactiveEditNotice(state);
 
     document.getElementById('healthText').textContent = health.ifcopenshell
       ? `Python ${health.python} · IfcOpenShell ${health.ifcopenshell} · Three ${health.three_vendor_ready ? 'ready' : 'missing'} · Build ${health.vissim_engine_found && health.base_network_found && health.build_adapter_found ? 'ready' : 'missing'}`
@@ -240,6 +241,7 @@ async function restoreState() {
       try {
         currentSemantic = await api('/api/ifc/semantic?draft=1');
         renderSemanticSummary(currentSemantic);
+        await refreshEdits();
         setExportReady(!state.semantic.stale);
         if (!state.semantic.stale) document.getElementById('stepSemantic').classList.add('done');
       } catch (error) {
@@ -269,8 +271,8 @@ async function restoreState() {
 
     if (state.build?.validation) {
       renderValidation(state.build.validation);
-      if (state.semantic?.status === 'ready' && !state.semantic.stale) await refreshGate();
     }
+    if (state.semantic?.status === 'ready' && !state.semantic.stale) await refreshGate();
     if (state.build?.status === 'success' && state.build?.result) {
       renderBuildResult({ result: state.build.result, validation: state.build.validation });
     }

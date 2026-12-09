@@ -37,6 +37,7 @@ document.getElementById('planModeBtn').addEventListener('click', () => {
 
 document.getElementById('planLevelSelect').addEventListener('change', event => {
   if (pendingShape) hideConfirm();
+  issueAreaDraft = null;
   planDraftVertices = 0;
   viewer()?.setPlanLevel(Number(event.target.value));
   refreshPlanHint();
@@ -81,6 +82,7 @@ function setPlanToolAndHint(next, { cancelPending = true } = {}) {
     setMessage('ยกเลิกรูปทรงที่รอยืนยันก่อนเปลี่ยนเครื่องมือ');
   }
   planTool = next || 'select';
+  if (issueAreaDraft && planTool !== issueAreaDraft.tool) issueAreaDraft = null;
   planDraftVertices = 0;
   document.querySelectorAll('.plan-tool[data-tool]').forEach(b =>
     b.classList.toggle('active', b.dataset.tool === planTool));
@@ -101,7 +103,9 @@ window.addEventListener('plan-measure', event => {
   if (final) setMessage(`วัดระยะบนแปลน: ${Number(distance).toFixed(3)} ม.`);
 });
 
-const EDIT_KIND_TH = { walkable: 'พื้นที่เดินเพิ่ม', obstacle: 'สิ่งกีดขวางเพิ่ม', passage: 'ทางผ่าน', exit: 'ทางออก' };
+const EDIT_KIND_TH = { walkable: 'พื้นที่เดินเพิ่ม', obstacle: 'สิ่งกีดขวางเพิ่ม', passage: 'ทางผ่าน',
+  exit: 'ทางออก', endpoint_bind: 'จุดเชื่อมปลายบันได', corridor_set: 'ช่วงเดินบนบันได',
+  barrier_projection_clip: 'ตัดส่วนฉายราว' };
 // F-19: what the last pedestrian-model run did with each edit
 const EDIT_REVIEW_TH = {
   applied: 'ใช้แล้ว',
@@ -109,16 +113,35 @@ const EDIT_REVIEW_TH = {
   no_effect: 'ไม่มีผล',
   skipped: 'ใช้ไม่ได้',
   pending: 'รอเตรียมใหม่',
+  stale: 'หลักฐานเปลี่ยน',
+  conflict: 'รายการขัดกัน',
 };
 
 // ---- drawing on the plan: preview -> confirm -> save, with undo/redo ----------
 let pendingShape = null;
+let issueAreaDraft = null;
 const editHistory = { undo: [], redo: [] };
+
+function startIssueAreaEdit(issue, gate) {
+  const tool = issue.kind === 'barrier_projection_clip' ? 'obstacle' : 'walkable';
+  setPlanToolAndHint(tool);
+  issueAreaDraft = { issue, tool, generation: gate.generation, source: gate.source_sha256 };
+  refreshPlanHint(tool === 'obstacle' ? 'วาดหน้ากากในพื้นที่ส่วนฉายสีส้ม'
+    : 'วาดให้ทับพื้นที่ที่ต้องเชื่อม จากนั้นระบุหลักฐาน');
+}
 
 function updateUndoButtons() {
   document.getElementById('planUndoBtn').disabled = !editHistory.undo.length;
   document.getElementById('planRedoBtn').disabled = !editHistory.redo.length;
   saveHistory();
+}
+
+function resetPlanEditHistory() {
+  editHistory.undo = [];
+  editHistory.redo = [];
+  issueAreaDraft = null;
+  hideConfirm();
+  updateUndoButtons();
 }
 
 // Undo/redo survive a reload (per browser). Edits live on the server, so the
@@ -136,6 +159,8 @@ function saveHistory() {
 }
 
 function editShape(edit) {
+  if (edit.kind === 'endpoint_bind') return { receiving_surface_id: edit.payload.receiving_surface_id };
+  if (edit.kind === 'corridor_set') return { intervals_m: edit.payload.intervals_m };
   return {
     polygon: (edit.polygon || []).map(point => [...point]),
     shape_type: edit.shape_type || 'polygon',
@@ -165,6 +190,7 @@ function historyFits(saved, edits) {
       // to the server: old Undo/Redo must be discarded on reload.
       if (String(live.id) !== String(historical.id)
           || Number(live.revision ?? 1) !== Number(historical.revision ?? 1)
+          || live.current_source_sha256 !== historical.current_source_sha256
           || !sameEditShape(live, historical)) return false;
     } else if (liveById.has(String(historical.id))) {
       // Absent deleted UID + reused E1 ID must not resurrect stale history.
@@ -218,6 +244,7 @@ let editTransactionBusy = false;
 function editFailureMessage(error, action) {
   const status = Number(error?.status || 0);
   if (status === 409) {
+    if (error.detail?.code) return `${action}ไม่สำเร็จ: ${error.message} (409)`;
     return `${action}ไม่สำเร็จ: ข้อมูลถูกแก้ไขจากที่อื่นหรือ UID/Revision เปลี่ยน · โหลดรายการใหม่ก่อนแก้ไข (409)`;
   }
   if (status === 404) return `${action}ไม่สำเร็จ: ไม่พบรายการแก้ไขแล้ว (404)`;
@@ -273,18 +300,40 @@ function previewSummary(shape) {
 }
 
 async function saveEdit(shape, { record = true } = {}) {
+  let body = { kind: shape.tool, level_key: shape.level_key, polygon: shape.polygon,
+    ...(shape.shape_type ? { shape_type: shape.shape_type } : {}) };
+  if (shape.restoreEngineering) {
+    const previous = shape.restoreEngineering;
+    if (!shape.historyStep.restoreRequest) {
+      const gate = await api('/api/gate');
+      if (gate.source_sha256 !== previous.current_source_sha256)
+        throw new Error('ไฟล์ IFC เปลี่ยนแล้ว · เปิดรายการตรวจใหม่');
+      const issue = gate.items.flatMap(item => item.targets || [])
+        .find(target => target.id === previous.issue_id || (target.legacy_id === previous.issue_id
+          && target.target_fingerprint === previous.target_fingerprint));
+      const surface = issue?.surfaces?.find(item => item.id === previous.payload.receiving_surface_id);
+      const binding = previous.kind === 'endpoint_bind' ? surface : issue;
+      if (!binding?.editable || binding.target_fingerprint !== previous.target_fingerprint)
+        throw new Error('หลักฐานของรายการตรวจเปลี่ยนแล้ว · เปิดรายการตรวจใหม่');
+      const { actor, rationale, evidence_refs } = previous.confirmation;
+      shape.historyStep.restoreRequest = issueRequest({ ...shape, endpointSurface: surface },
+        { issue, generation: gate.generation, source: gate.source_sha256 }, { actor, rationale, evidence_refs });
+    }
+    body = shape.historyStep.restoreRequest;
+  } else if (shape.engineeringRequest) {
+    body = shape.engineeringRequest;
+  }
   const result = await api('/api/edits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      kind: shape.tool, level_key: shape.level_key, polygon: shape.polygon,
-      ...(shape.shape_type ? { shape_type: shape.shape_type } : {}),
-    }),
+    body: JSON.stringify(body),
   });
   renderEdits(result.edits);
-  markSemanticStale();
-  scheduleAutoPrepare();
-  if (record) {
+  if (!result.idempotent_replay || result.edit.review?.state === 'pending') {
+    markSemanticStale();
+    scheduleAutoPrepare({ force: !!body.schema_version });
+  }
+  if (record && !editHistory.undo.some(step => step.edit.uid === result.edit.uid)) {
     editHistory.undo.push({ type: 'add', edit: result.edit });
     editHistory.redo = [];
   }
@@ -298,10 +347,18 @@ async function removeEdit(edit, { record = true } = {}) {
     expected_uid: edit.uid,
     expected_revision: String(edit.revision ?? 1),
   });
-  const result = await api(`/api/edits/${encodeURIComponent(edit.id)}?${params}`, { method: 'DELETE' });
+  if (edit.schema_version) params.set('expected_source_sha256', edit.current_source_sha256);
+  for (const uid of confirmDependentEdits(edit)) params.append('expected_dependents', uid);
+  let result;
+  try {
+    result = await api(`/api/edits/${encodeURIComponent(edit.id)}?${params}`, { method: 'DELETE' });
+  } catch (error) {
+    if (error.detail?.code === 'dependencies') await refreshEdits();
+    throw error;
+  }
   renderEdits(result.edits);
   markSemanticStale();
-  scheduleAutoPrepare();
+  scheduleAutoPrepare({ force: !!edit.schema_version });
   if (record) {
     editHistory.undo.push({ type: 'delete', edit });
     editHistory.redo = [];
@@ -309,10 +366,34 @@ async function removeEdit(edit, { record = true } = {}) {
   updateUndoButtons();
 }
 
-const asShape = edit => ({
+const asShape = (edit, historyStep) => ({
   tool: edit.kind, level_key: edit.level_key,
   polygon: edit.polygon, shape_type: edit.shape_type || 'polygon',
+  intervals_m: edit.payload?.intervals_m,
+  ...(edit.schema_version ? { restoreEngineering: edit, historyStep } : {}),
 });
+
+function issueRequest(shape, draft, confirmation, requestId = crypto.randomUUID()) {
+  const surface = shape.endpointSurface;
+  const kind = surface ? 'endpoint_bind' : draft.issue.kind === 'isolated_zone' ? 'walkable' : draft.issue.kind;
+  const payload = kind === 'endpoint_bind' ? { receiving_surface_id: surface.id }
+    : kind === 'corridor_set' ? { intervals_m: shape.intervals_m }
+      : { polygon: shape.polygon, shape_type: shape.shape_type };
+  return { schema_version: 1, kind, request_id: requestId,
+    issue_id: draft.issue.id, target_fingerprint: (surface || draft.issue).target_fingerprint,
+    expected_generation: draft.generation, expected_source_sha256: draft.source, payload, confirmation };
+}
+
+function confirmDependentEdits(edit) {
+  const current = lastEdits.find(item => item.uid === edit.uid) || edit;
+  const dependents = current.dependent_edit_uids || [];
+  if (dependents.length) {
+    const names = dependents.map(uid => lastEdits.find(item => item.uid === uid)?.id || uid);
+    if (!window.confirm(`การเปลี่ยนรายการนี้อาจทำให้รายการแก้ไขที่พึ่งพาอยู่ ${names.join(', ')} ต้องตรวจใหม่ · ดำเนินการต่อหรือไม่?`))
+      throw new Error('ยกเลิกการเปลี่ยนรายการแก้ไข');
+  }
+  return dependents;
+}
 
 // Public internal helper for future B3/B4/B5 plan manipulation: one PATCH per
 // committed geometry operation, exactly one undo transaction on real changes.
@@ -337,6 +418,20 @@ async function updateEditGeometry(edit, polygon, {
     ...(shapeType != null ? { shape_type: shapeType } : {}),
     ...(restoreRectangle ? { restore_rectangle: true } : {}),
   };
+  if (edit.schema_version) {
+    const gate = await api('/api/gate');
+    if (gate.source_sha256 !== edit.current_source_sha256)
+      throw new Error('ไฟล์ IFC เปลี่ยนแล้ว · เปิดรายการตรวจใหม่');
+    if (record && !window.confirm('ยืนยันใช้เหตุผลและหลักฐานเดิมกับรูปทรงที่แก้ไขหรือไม่?'))
+      return edit;
+    const { actor, rationale, evidence_refs } = edit.confirmation;
+    body.engineering_context = {
+      expected_generation: gate.generation, expected_source_sha256: gate.source_sha256,
+      target_fingerprint: edit.target_fingerprint, confirmation: { actor, rationale, evidence_refs },
+    };
+    if (!sameEditShape(edit, { ...edit, polygon, shape_type: shapeType || previousType }))
+      body.expected_dependents = confirmDependentEdits(edit);
+  }
   const result = await api(`/api/edits/${encodeURIComponent(edit.id)}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -346,7 +441,7 @@ async function updateEditGeometry(edit, polygon, {
   renderEdits(result.edits);
   if (changed) {
     markSemanticStale();
-    scheduleAutoPrepare();
+    scheduleAutoPrepare({ force: !!edit.schema_version });
     if (record) {
       editHistory.undo.push({
         type: 'update', edit: result.edit,
@@ -388,7 +483,7 @@ window.addEventListener('manual-edit-move', async event => {
     setMessage(editFailureMessage(error, action));
     // External writers can change the edit while dragging. Revert the
     // optimistic preview, reload authoritative data and discard stale history.
-    if ([404, 409].includes(Number(error?.status))) {
+    if (!edit.schema_version && [404, 409].includes(Number(error?.status))) {
       editHistory.undo = [];
       editHistory.redo = [];
       updateUndoButtons();
@@ -411,7 +506,7 @@ async function undoEdit() {
       await removeEdit(step.edit, { record: false });
       editHistory.redo.push(step);
     } else if (step.type === 'delete') {
-      const again = await saveEdit(asShape(step.edit), { record: false });
+      const again = await saveEdit(asShape(step.edit, step), { record: false });
       remapEdit(step.edit, again);
       editHistory.redo.push({ type: 'delete', edit: again });
     } else if (step.type === 'update') {
@@ -427,6 +522,7 @@ async function undoEdit() {
     }
     setMessage('ย้อนการแก้ไขแล้ว · กด "เตรียมโมเดลคนเดิน" อีกครั้งเพื่อใช้ผล');
   } catch (error) {
+    if (error.detail?.code === 'stale') delete step.restoreRequest;
     editHistory.undo.push(step); // Failed transactions never consume history.
     setMessage(editFailureMessage(error, 'ย้อนการแก้ไข'));
   } finally {
@@ -442,7 +538,7 @@ async function redoEdit() {
   editTransactionBusy = true;
   try {
     if (step.type === 'add') {
-      const again = await saveEdit(asShape(step.edit), { record: false });
+      const again = await saveEdit(asShape(step.edit, step), { record: false });
       remapEdit(step.edit, again);
       editHistory.undo.push({ type: 'add', edit: again });
     } else if (step.type === 'delete') {
@@ -460,6 +556,7 @@ async function redoEdit() {
     }
     setMessage('ทำซ้ำแล้ว · กด "เตรียมโมเดลคนเดิน" อีกครั้งเพื่อใช้ผล');
   } catch (error) {
+    if (error.detail?.code === 'stale') delete step.restoreRequest;
     editHistory.redo.push(step);
     setMessage(editFailureMessage(error, 'ทำซ้ำ'));
   } finally {
@@ -471,12 +568,42 @@ async function redoEdit() {
 function showConfirm(shape) {
   pendingShape = { ...shape,
     shape_type: shape.shape_type || (planShapeKind === 'poly' ? 'polygon' : 'rectangle') };
+  if (shape.tool === issueAreaDraft?.tool && issueAreaDraft.issue.level_key === Number(shape.level_key)) {
+    pendingShape.issueDraft = issueAreaDraft;
+    pendingShape.requestId = crypto.randomUUID();
+  }
   planDraftVertices = 0;
-  document.getElementById('planConfirmText').textContent = previewSummary(pendingShape);
+  renderPlanConfirm(previewSummary(pendingShape));
+}
+
+function showEndpointConfirm(issue, surface, gate) {
+  setPlanToolAndHint('select');
+  focusIdentity({ kind: 'zone', level: surface.level_key, x: issue.point[0], y: issue.point[1],
+    radius: 1.3, edge: issue.edge, outline: surface.outline, approach: surface.approach_outline });
+  pendingShape = { tool: 'endpoint_bind', endpointSurface: surface, requestId: crypto.randomUUID(),
+    issueDraft: { issue, generation: gate.generation, source: gate.source_sha256 } };
+  renderPlanConfirm(`${END_TH[issue.end]} → ${levelNameOf(surface.level_key)} · ${surface.effective_z.toFixed(3)} ม.`);
+}
+
+function showCorridorConfirm(issue, intervals, gate) {
+  setPlanToolAndHint('select');
+  focusGeometryIssue(issue, intervals);
+  pendingShape = { tool: 'corridor_set', intervals_m: intervals, requestId: crypto.randomUUID(),
+    issueDraft: { issue, generation: gate.generation, source: gate.source_sha256 } };
+  renderPlanConfirm(`ช่วงเดิน ${intervals.map(([lo, hi]) => `${lo}–${hi}`).join(' · ')} ม.`);
+}
+
+function renderPlanConfirm(summary) {
+  document.getElementById('planConfirmText').textContent = summary;
+  document.getElementById('engineeringConfirmation').classList.toggle('hidden', !pendingShape.issueDraft);
+  document.getElementById('planConfirm').classList.toggle('engineering', !!pendingShape.issueDraft);
+  document.getElementById('engineeringError').textContent = '';
+  delete document.getElementById('engineeringError').dataset.state;
   document.getElementById('planConfirm').classList.remove('hidden');
 }
 
 function hideConfirm() {
+  if (pendingShape?.endpointSurface || pendingShape?.intervals_m) viewer()?.clearFocus();
   pendingShape = null;
   document.getElementById('planConfirm').classList.add('hidden');
 }
@@ -484,19 +611,53 @@ function hideConfirm() {
 window.addEventListener('plan-shape', event => showConfirm(event.detail || {}));
 
 document.getElementById('planConfirmBtn').addEventListener('click', async () => {
-  if (!pendingShape) return;
+  if (!pendingShape || editTransactionBusy) return;
   const shape = pendingShape;
-  hideConfirm();
-  refreshPlanHint();
+  const errorText = document.getElementById('engineeringError');
+  const button = document.getElementById('planConfirmBtn');
+  if (shape.issueDraft) {
+    const fields = ['engineeringActor', 'engineeringRationale', 'engineeringEvidence']
+      .map(id => document.getElementById(id));
+    const empty = fields.find(field => !field.value.trim());
+    if (empty) {
+      errorText.textContent = 'ระบุผู้ยืนยัน เหตุผล และหลักฐานอ้างอิง';
+      empty.focus();
+      return;
+    }
+    const [actor, rationale, evidence] = fields.map(field => field.value.trim());
+    shape.engineeringRequest = issueRequest(shape, shape.issueDraft,
+      { actor, rationale, evidence_refs: [evidence] }, shape.requestId);
+  } else {
+    hideConfirm();
+    refreshPlanHint();
+  }
+  editTransactionBusy = true;
+  button.disabled = true;
   try {
     const edit = await saveEdit(shape);
+    hideConfirm();
+    issueAreaDraft = null;
+    document.getElementById('engineeringRationale').value = '';
+    document.getElementById('engineeringEvidence').value = '';
+    refreshPlanHint();
     setMessage(`บันทึก${EDIT_KIND_TH[shape.tool] || 'การแก้ไข'} ${edit.id} แล้ว · กด "เตรียมโมเดลคนเดิน" อีกครั้งเพื่อใช้ผล`);
   } catch (error) {
-    setMessage(`บันทึกการแก้ไขไม่สำเร็จ: ${error.message}`);
+    const message = editFailureMessage(error, 'บันทึกการแก้ไข');
+    if (shape.issueDraft) {
+      errorText.textContent = message;
+      const code = error.detail?.code;
+      errorText.dataset.state = code || (error.status === 409 ? 'stale' : 'invalid');
+    }
+    setMessage(message);
+  } finally {
+    editTransactionBusy = false;
+    button.disabled = false;
+    updateUndoButtons();
   }
 });
 document.getElementById('planCancelBtn').addEventListener('click', () => {
   hideConfirm();
+  issueAreaDraft = null;
   planDraftVertices = 0;
   refreshPlanHint();
 });
@@ -577,6 +738,14 @@ let selectedManualEditUid = null;
 
 function focusManualEditFromList(edit) {
   if (!edit?.uid || !currentSemantic) return;
+  if (edit.schema_version && edit.kind !== 'walkable') {
+    const type = { endpoint_bind: 'endpoint', corridor_set: 'corridor', barrier_projection_clip: 'barrier' }[edit.kind];
+    const issues = currentSemantic.ifc_semantic?.[`engineering_${type}_issues`] || [];
+    const issue = issues.find(target => target.id === edit.issue_id);
+    if (issue) inspectEngineeringIssue(issue);
+    else focusIdentity({ kind: 'source', guid: edit.target.flight_global_id || edit.target.barrier_global_id });
+    return;
+  }
   const levels = planLevels();
   if (!levels.some(l => Number(l.key) === Number(edit.level_key))) {
     setMessage('ระดับนี้ยังไม่มีพื้นที่เดินจาก IFC · ต้องกำหนดชั้นที่แก้ไขได้ก่อน');
@@ -614,7 +783,9 @@ window.addEventListener('plan-vertex-selection', event => {
 function renderEdits(edits) {
   const list = Array.isArray(edits) ? edits : [];
   lastEdits = list;
-  viewer()?.setManualEdits(list);
+  viewer()?.setManualEdits(list.filter(edit => edit.polygon && (!edit.schema_version
+    || (edit.kind === 'walkable' && edit.level_key != null && !['stale', 'conflict'].includes(edit.review?.state)))));
+  renderEngineeringInspector();
   const section = document.getElementById('editsSection');
   const root = document.getElementById('editsList');
   if (!section || !root) return;
@@ -624,13 +795,13 @@ function renderEdits(edits) {
   for (const edit of list) {
     const row = document.createElement('div');
     row.className = 'edit-row';
-    const xs = edit.polygon.map(p => p[0]);
-    const ys = edit.polygon.map(p => p[1]);
-    const w = Math.max(...xs) - Math.min(...xs);
-    const h = Math.max(...ys) - Math.min(...ys);
     const review = edit.review || { state: 'pending', detail: '' };
     row.dataset.review = review.state;
     row.dataset.uid = edit.uid || '';
+    if (edit.schema_version) {
+      row.dataset.issueId = edit.issue_id;
+      row.dataset.issueState = review.issue_state;
+    }
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
     row.setAttribute('aria-label', `เลือกและดูตำแหน่ง ${edit.id}`);
@@ -646,10 +817,19 @@ function renderEdits(edits) {
     });
     const shownLevel = review.state === 'rebound' && review.level_key != null
       ? `${levelName(edit.level_key)} → ${levelName(review.level_key)}` : levelName(edit.level_key);
+    const size = edit.polygon ? shapeBoundsLabel(edit.polygon)
+      : edit.kind === 'corridor_set' ? `${edit.payload.intervals_m.length} ช่วง` : END_TH[edit.target.end];
     row.innerHTML = `<span class="edit-kind">${escapeHtml(edit.id)} · ${escapeHtml(EDIT_KIND_TH[edit.kind] || edit.kind)}</span>` +
-      `<span>${escapeHtml(shownLevel)} · ${w.toFixed(2)} × ${h.toFixed(2)} ม.</span>` +
+      `<span>${escapeHtml(shownLevel)} · ${escapeHtml(size)}</span>` +
       `<span class="edit-review edit-review-${escapeHtml(review.state)}" title="${escapeHtml(review.detail || '')}">` +
       `${escapeHtml(EDIT_REVIEW_TH[review.state] || review.state)}</span>`;
+    if (edit.schema_version) {
+      const provenance = document.createElement('span');
+      provenance.className = 'edit-review-detail';
+      provenance.textContent = `วิศวกร ${edit.confirmation.actor} · ${engineeringIssueStatus(edit)} · ${edit.confirmation.rationale}`;
+      provenance.title = edit.confirmation.evidence_refs.join(', ');
+      row.appendChild(provenance);
+    }
     const del = document.createElement('button');
     del.type = 'button';
     del.textContent = 'ลบ';
@@ -668,7 +848,7 @@ function renderEdits(edits) {
       }
     });
     row.appendChild(del);
-    if ((edit.shape_type || 'polygon') === 'rectangle') {
+    if ((edit.shape_type || 'polygon') === 'rectangle' && edit.kind !== 'barrier_projection_clip') {
       row.classList.add('has-convert');
       // B5 conversion is a deliberate two-click action, not a side-effect of
       // selecting or resizing a rectangle. No IFC data or UID is recreated.
@@ -722,7 +902,7 @@ function renderEdits(edits) {
             }
           } catch (error) {
             setMessage(editFailureMessage(error, 'แปลงรูปทรง'));
-            if ([404, 409].includes(Number(error?.status))) {
+            if (!edit.schema_version && [404, 409].includes(Number(error?.status))) {
               editHistory.undo = [];
               editHistory.redo = [];
               updateUndoButtons();
@@ -749,13 +929,20 @@ function renderEdits(edits) {
   for (const edit of list) counts[edit.review?.state || 'pending'] = (counts[edit.review?.state || 'pending'] || 0) + 1;
   const summary = document.getElementById('editsReview');
   if (summary) {
-    const needs = (counts.skipped || 0) + (counts.no_effect || 0) + (counts.rebound || 0) + (counts.pending || 0);
+    const reviewStates = ['skipped', 'no_effect', 'rebound', 'pending', 'stale', 'conflict'];
+    const needs = reviewStates.some(state => counts[state]);
     summary.textContent = needs
-      ? 'ต้องตรวจ: ' + ['skipped', 'no_effect', 'rebound', 'pending']
+      ? 'ต้องตรวจ: ' + reviewStates
         .filter(k => counts[k]).map(k => `${EDIT_REVIEW_TH[k]} ${counts[k]}`).join(' · ')
       : `ใช้ครบทั้ง ${list.length} รายการ`;
-    summary.classList.toggle('needs-review', needs > 0);
+    summary.classList.toggle('needs-review', needs);
   }
+}
+
+function shapeBoundsLabel(polygon) {
+  const xs = polygon.map(point => point[0]);
+  const ys = polygon.map(point => point[1]);
+  return `${(Math.max(...xs)-Math.min(...xs)).toFixed(2)} × ${(Math.max(...ys)-Math.min(...ys)).toFixed(2)} ม.`;
 }
 
 async function refreshEdits() {

@@ -14,9 +14,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from engineering_edits import (EditContext, EndpointBindCreate, EngineeringCreate, bind_confirmation, digest,
+                               edit_problem, edits_conflict, is_engineering)
 
 from ifc_geometry_service import EXTRACTOR_VERSION, VIEW_MAX_TRIANGLES, GeometryFailed
 import model_jobs
@@ -24,6 +27,7 @@ from model_jobs import JobFailed
 from ifc_service import ifcopenshell_version
 from revision_service import compare_project_identity, inspect_project_identity, report_messages
 from project_paths import base_network_path, engine_path, project_root
+from project_state_schema import LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME, ProjectStateError
 from state_store import ProjectStateStore, UploadProof, file_sha256, prove_upload
 from vissim_com import describe as vissim_describe
 from version import APP_VERSION, PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION, versions
@@ -45,7 +49,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
 
-store = ProjectStateStore(RUNTIME_DIR / "project_state.json")
+store = ProjectStateStore(RUNTIME_DIR / PROJECT_STATE_FILENAME, legacy_path=RUNTIME_DIR / LEGACY_STATE_FILENAME)
 
 app = FastAPI(
     title="IFC Relay",
@@ -55,6 +59,11 @@ app = FastAPI(
         "an INPX network for PTV Viswalk through Vissim COM (independent tool, not a PTV product)."
     ),
 )
+
+
+@app.exception_handler(ProjectStateError)
+async def project_state_error(_request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 # ---- Local API hardening (SEC-01) --------------------------------------------
@@ -128,6 +137,8 @@ class GeometryRequest(BaseModel):
     tier: Literal["all", "core", "review"] = "all"
 
 class ManualEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     kind: Literal["walkable", "obstacle", "passage", "exit"]
     level_key: int
     polygon: list[list[float]]
@@ -150,6 +161,8 @@ class ManualEditPatch(BaseModel):
     # reverse conversion for Undo; never reinterpret polygons implicitly.
     shape_type: Literal["rectangle", "polygon"] | None = None
     restore_rectangle: bool = False
+    engineering_context: EditContext | None = None
+    expected_dependents: list[str] = Field(default_factory=list)
 
 
 class SelectionUpdate(BaseModel):
@@ -452,12 +465,24 @@ def _upload_signature(state: dict[str, Any]) -> tuple[str | None, str | None]:
 
 def _commit_import_state(
     previous: dict[str, Any], upload: dict[str, Any], *,
-    carry_selection: bool, carry_manual_edits: bool,
+    carry_selection: bool, carry_manual_edits: bool, verified_registration: bool = False,
 ) -> dict[str, Any]:
     old_upload = previous.get("upload") or {}
     overrides = dict(((previous.get("selection") or {}).get("overrides")) or {})
     carry = bool(carry_selection and old_upload.get("extension") == ".ifc" and overrides)
     edits = list(previous.get("manual_edits") or []) if carry_manual_edits else []
+    if verified_registration and any(is_engineering(edit) for edit in edits):
+        reviews = {edit["uid"]: edit["review"]["state"] for edit in edits_with_review(previous)
+                   if is_engineering(edit)}
+        edits = [{**edit, "registered_ifc_sha256": upload["sha256"]}
+                 if is_engineering(edit) and reviews.get(edit["uid"]) in {"applied", "no_effect"}
+                 else edit for edit in edits]
+    previous_semantic = previous.get("semantic") or {}
+    comparison = ({"path": previous_semantic["path"], "source_sha256": old_upload["sha256"],
+                   "converter_version": previous_semantic.get("converter_version"),
+                   "has_correction_history": True}
+                  if verified_registration and carry_manual_edits and previous_semantic.get("path")
+                  and not previous_semantic.get("superseded") and any(is_engineering(edit) for edit in edits) else None)
     return {
         "schema_version": PROJECT_STATE_VERSION,
         "upload": upload,
@@ -472,6 +497,9 @@ def _commit_import_state(
         "semantic": None,
         "build": {"status": "not_ready"},
         "manual_edits": edits,
+        **({"inactive_manual_edits": previous["inactive_manual_edits"]}
+           if carry_manual_edits and previous.get("inactive_manual_edits") else {}),
+        "previous_correction_semantic": comparison,
     }
 
 
@@ -569,6 +597,7 @@ async def import_file(
             "source_file": (current.get("upload") or {}).get("original_name"),
             "destination_file": original,
             "manual_edit_count": len(edits),
+            "engineering_edit_count": sum(is_engineering(edit) for edit in edits),
             "affected_levels": sorted({str(e.get("level_name") or e.get("level_key")) for e in edits}),
             "identity": identity,
             "carry_selection": _PENDING_IMPORT["carry_selection"],
@@ -616,6 +645,7 @@ def confirm_import(request: ImportConfirmation) -> dict[str, Any]:
     state = _commit_import_state(
         current, committed_upload, carry_selection=pending["carry_selection"],
         carry_manual_edits=request.carry_manual_edits,
+        verified_registration=pending["identity"]["status"] == "verified",
     )
     try:
         store.write(state)  # atomic; old project remains on failed confirmation
@@ -962,6 +992,24 @@ def generate_ifc_semantic() -> dict[str, Any]:
                              "source_sha256": sha},
         )
         semantic = json.loads(output_path.read_text(encoding="utf-8"))
+        registered_previous = state.get("previous_correction_semantic")
+        previous = (state.get("semantic") or registered_previous or {})
+        info = semantic["ifc_semantic"]
+        if (previous.get("converter_version") == SEMANTIC_CONVERTER_VERSION and previous.get("path")
+                and not previous.get("superseded")
+                and (previous.get("has_correction_history") or info.get("engineering_edits"))):
+            from correction_impact import correction_impact
+            from ifc_semantic_service import write_semantic_model
+
+            try:
+                before = json.loads(Path(previous["path"]).read_text(encoding="utf-8"))["ifc_semantic"]
+            except (OSError, ValueError, KeyError):
+                before = {}
+            if before:
+                registered = previous is registered_previous and before.get("source_sha256") == previous["source_sha256"]
+                if impact := correction_impact(before, info, registered_revision=registered):
+                    info["correction_impact"] = impact
+                    write_semantic_model(output_path, semantic)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=job_error_detail(exc, "IFC semantic extraction failed"))
     prune_geometry_cache(keep=geometry_cache)
@@ -983,7 +1031,11 @@ def generate_ifc_semantic() -> dict[str, Any]:
             "path": str(output_path),
             "summary": summary,
             "warnings": warnings,
+            "has_correction_history": bool(info.get("engineering_edits") or info.get("correction_impact")),
+            "superseded": changed_meanwhile,
         }
+        if not changed_meanwhile:
+            state.pop("previous_correction_semantic", None)
         state["build"] = ({
             "status": "selection_changed",
             "message": "Inputs changed during semantic generation. Regenerate before export or validate.",
@@ -1155,6 +1207,9 @@ def _edit_api_view(edit: dict[str, Any]) -> dict[str, Any]:
     """Expose defaults for older state without rewriting its project file."""
     from manual_edits import edit_revision, edit_shape_type
 
+    if is_engineering(edit):
+        return {**edit, **edit["payload"]}
+
     return {**edit, "revision": edit_revision(edit), "shape_type": edit_shape_type(edit)}
 
 
@@ -1183,9 +1238,12 @@ def edits_with_review(state: dict[str, Any]) -> list[dict[str, Any]]:
     semantic = state.get("semantic") or {}
     status: dict[str, Any] = {}
     snapshots: dict[str, dict[str, Any]] = {}
+    engineering_outcomes: dict[str, dict[str, Any]] = {}
     if semantic.get("path") and Path(semantic["path"]).exists():
         try:
             info = json.loads(Path(semantic["path"]).read_text(encoding="utf-8")).get("ifc_semantic") or {}
+            if not semantic.get("stale"):
+                engineering_outcomes = info.get("engineering_edit_outcomes") or {}
             status = info.get("manual_edits_status") or {}
             # Old semantic JSON has the raw edit list, not the explicit snapshot.
             entries = info.get("manual_edits_snapshot")
@@ -1207,6 +1265,16 @@ def edits_with_review(state: dict[str, Any]) -> list[dict[str, Any]]:
     for edit in edits:
         eid = str(edit.get("id"))
         current = _edit_api_view(edit)
+        if is_engineering(edit):
+            outcome = engineering_outcomes.get(edit["uid"]) or {}
+            if outcome.get("revision") != edit["revision"]:
+                outcome = {"state": "pending", "issue_state": "unverified"}
+            source_sha256 = (state.get("upload") or {}).get("sha256")
+            fallback_level = current["level_key"] if source_sha256 == edit["authored_ifc_sha256"] else None
+            out.append({**current, "level_key": outcome.get("level_key", fallback_level),
+                        "current_source_sha256": source_sha256, "review": outcome,
+                        "dependent_edit_uids": _dependent_uids(edits, edit["uid"])})
+            continue
         snapshot = snapshots.get(eid)
         uid = str(edit.get("uid") or edit.get("created_at") or "")
         same_identity = bool(uid and snapshot and uid == str(snapshot.get("uid") or ""))
@@ -1233,10 +1301,13 @@ def list_manual_edits() -> dict[str, Any]:
 
 @app.post("/api/edits")
 @state_transaction
-def add_manual_edit(edit: ManualEdit) -> dict[str, Any]:
+def add_manual_edit(edit: ManualEdit | EngineeringCreate) -> dict[str, Any]:
     from datetime import datetime as _dt
 
     from manual_edits import validate_edit
+
+    if not isinstance(edit, ManualEdit):
+        return _add_engineering_edit(edit)
 
     data = edit.model_dump()
     problem = validate_edit(data)
@@ -1264,6 +1335,131 @@ def add_manual_edit(edit: ManualEdit) -> dict[str, Any]:
     return {"edit": data, "edits": edits_with_review(state)}
 
 
+def _edit_conflict(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code, "message": message})
+
+
+def _checked_edit_context(state: dict[str, Any], context: EditContext) -> dict[str, Any]:
+    _check_request_source(state, context.expected_source_sha256)
+    try:
+        path = current_semantic_path_not_stale(state)
+    except HTTPException as exc:
+        if exc.status_code not in (404, 409):
+            raise
+        raise _edit_conflict("stale", "Prepare the current pedestrian model and reopen the issue.") from exc
+    if context.expected_generation != path.name:
+        raise _edit_conflict("stale", "The pedestrian model or source IFC changed. Reopen the issue.")
+    return json.loads(path.read_text(encoding="utf-8")).get("ifc_semantic", {})
+
+
+def _check_engineering_polygon(edit: dict[str, Any], existing: list[dict[str, Any]]) -> None:
+    problem = edit_problem(edit["payload"], edit["target"])
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    if any(is_engineering(other) and other.get("schema_version") == 1
+           and other["uid"] != edit["uid"] and edits_conflict(edit, other) for other in existing):
+        raise _edit_conflict("conflict", "Another engineering correction owns or overlaps this target.")
+
+
+def _add_engineering_edit(request: EngineeringCreate) -> dict[str, Any]:
+    from datetime import datetime, timezone
+    from engineering_geometry import clip_problem, corridor_problem
+
+    state = store.read()
+    _check_request_source(state, request.expected_source_sha256)
+    existing = state.setdefault("manual_edits", [])
+    receipts = state.setdefault("engineering_edit_receipts", {})
+    # Preserve idempotency across regeneration and a lost response, even if the
+    # original request generation is now stale.
+    try:
+        request_hash = digest(request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid coordinate in correction.") from exc
+    receipt = receipts.get(request.request_id)
+    if receipt:
+        if receipt["hash"] != request_hash:
+            raise _edit_conflict("conflict", "This request ID was already used for a different correction.")
+        views = edits_with_review(state)
+        original = next((edit for edit in views if edit["uid"] == receipt["uid"]), None)
+        if original is None:
+            raise _edit_conflict("conflict", "The correction from this request has been deleted.")
+        return {"edit": original, "edits": views, "idempotent_replay": True}
+
+    info = _checked_edit_context(state, request)
+    if any(is_engineering(other) and other.get("issue_id") == request.issue_id for other in existing):
+        raise _edit_conflict("conflict", "This issue already has an engineering correction.")
+    key = {"walkable": "engineering_issues", "endpoint_bind": "engineering_endpoint_issues",
+           "corridor_set": "engineering_corridor_issues", "barrier_projection_clip": "engineering_barrier_issues"}[request.kind]
+    targets = [issue for issue in info.get(key, []) if issue["id"] == request.issue_id
+               or (issue.get("legacy_id") == request.issue_id and issue["target_fingerprint"] == request.target_fingerprint)]
+    if len(targets) != 1:
+        raise _edit_conflict("conflict" if targets else "stale", "The issue is no longer uniquely editable.")
+    issue = targets[0]
+    issue_id = issue["id"]
+    if isinstance(request, EndpointBindCreate):
+        surfaces = [surface for surface in issue["surfaces"] if surface["id"] == request.payload.receiving_surface_id]
+        if len(surfaces) != 1:
+            raise _edit_conflict("conflict" if surfaces else "stale", "The receiving surface is no longer unique.")
+        issue = surfaces[0]
+        if not issue["editable"]:
+            raise HTTPException(status_code=400, detail={"code": issue["reason"],
+                                                        "message": "The selected surface cannot support this endpoint."})
+    elif not issue["editable"]:
+        raise _edit_conflict("conflict", "The issue is no longer uniquely editable.")
+    if issue["target_fingerprint"] != request.target_fingerprint:
+        raise _edit_conflict("stale", "Target evidence changed. Reopen the issue.")
+    next_no = max([int(str(edit["id"])[1:]) for edit in existing] + [0]) + 1
+    edit = {
+        "id": f"E{next_no}", "uid": uuid.uuid4().hex, "revision": 1,
+        "schema_version": request.schema_version, "kind": request.kind,
+        "issue_id": issue_id, "target": issue["target"], "level_key": issue["level_key"],
+        "target_fingerprint": request.target_fingerprint, "payload": request.payload.model_dump(mode="json"),
+        "authored_ifc_sha256": request.expected_source_sha256,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if edit["kind"] == "walkable":
+        _check_engineering_polygon(edit, existing)
+    elif edit["kind"] in {"corridor_set", "barrier_projection_clip"}:
+        validate = corridor_problem if edit["kind"] == "corridor_set" else clip_problem
+        if problem := validate(edit["payload"], issue):
+            raise HTTPException(status_code=400, detail=problem)
+        if edit["kind"] == "corridor_set":
+            edit["endpoint_dependencies"] = issue["endpoint_dependencies"]
+    edit["confirmation"] = bind_confirmation(edit, request.confirmation)
+    existing.append(edit)
+    receipts[request.request_id] = {"hash": request_hash, "uid": edit["uid"]}
+    _mark_semantic_stale(state, "Engineering correction saved. Regenerate the pedestrian model.")
+    store.write(state)
+    views = edits_with_review(state)
+    return {"edit": next(item for item in views if item["uid"] == edit["uid"]), "edits": views}
+
+
+def _check_request_source(state: dict[str, Any], expected: str | None) -> None:
+    if state.get("recovery_error") or not expected or expected != (state.get("upload") or {}).get("sha256"):
+        raise _edit_conflict("stale", "The active IFC changed. Reload the project.")
+
+
+def _dependent_uids(edits, uid):
+    parent = next((edit for edit in edits if edit.get("uid") == uid), {})
+    flight = (parent.get("target") or {}).get("flight_global_id") if parent.get("kind") == "endpoint_bind" else None
+    return sorted(edit["uid"] for edit in edits if (
+        edit.get("kind") == "endpoint_bind"
+        and (edit["target"]["receiving"].get("dependency") or [None])[0] == uid
+    ) or (
+        edit.get("kind") == "corridor_set" and (uid in edit.get("endpoint_dependencies", ())
+        or ("endpoint_dependencies" not in edit and flight and edit["target"]["flight_global_id"] == flight))
+    ))
+
+
+def _check_dependents(edits, uid, expected):
+    dependents = _dependent_uids(edits, uid)
+    if sorted(expected or []) != dependents:
+        raise HTTPException(status_code=409, detail={
+            "code": "dependencies", "message": "This change affects dependent engineering corrections. Review them before continuing.",
+            "dependent_edit_uids": dependents,
+        })
+
+
 @app.patch("/api/edits/{edit_id}")
 @state_transaction
 def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
@@ -1278,7 +1474,11 @@ def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="ไม่พบรายการแก้ไขนี้")
     _check_edit_preconditions(current, patch.expected_uid, patch.expected_revision)
 
-    old_shape = edit_shape_type(current)
+    if is_engineering(current) and current.get("kind") != "walkable":
+        raise _edit_conflict("conflict", "Create and confirm a replacement correction.")
+    engineering = is_engineering(current)
+    old_payload = current["payload"] if engineering else current
+    old_shape = edit_shape_type(old_payload)
     forward = old_shape == "rectangle" and patch.shape_type == "polygon"
     restore = (old_shape == "polygon" and patch.shape_type == "rectangle"
                and patch.restore_rectangle)
@@ -1287,27 +1487,47 @@ def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
     if patch.shape_type is not None and not (forward or restore):
         raise HTTPException(status_code=400, detail="เปลี่ยนชนิดรูปทรงได้เฉพาะ Rectangle → Polygon หรือ Undo แบบ restore_rectangle")
     next_shape = patch.shape_type or old_shape
-    data = {**current, "polygon": patch.polygon, "shape_type": next_shape}
+    data = {"kind": current["kind"], "polygon": patch.polygon, "shape_type": next_shape}
     problem = validate_edit(data)
     if problem:
         raise HTTPException(status_code=400, detail=f"แก้ไขบนแปลนไม่ได้: {problem}")
 
-    changed = (polygon_fingerprint(current.get("polygon")) != polygon_fingerprint(patch.polygon)
+    changed = (polygon_fingerprint(old_payload.get("polygon")) != polygon_fingerprint(patch.polygon)
                or next_shape != old_shape)
+    if engineering:
+        context = patch.engineering_context
+        if context is None:
+            raise _edit_conflict("stale", "An engineering correction requires current evidence and confirmation.")
+        info = _checked_edit_context(state, context)
+        outcome = (info.get("engineering_edit_outcomes") or {}).get(current["uid"], {})
+        if (context.target_fingerprint != current["target_fingerprint"]
+                or outcome.get("state") not in {"applied", "no_effect"}
+                or outcome.get("revision") != current["revision"]):
+            raise _edit_conflict("stale", "The correction needs fresh target evidence before it can be updated.")
     if not changed:
         # A different starting corner/winding is not a geometry edit. Preserve
         # the original state, revision, applied review, and semantic readiness.
-        return {"edit": _edit_api_view(current), "edits": edits_with_review(state)}
+        views = edits_with_review(state)
+        return {"edit": next(edit for edit in views if edit["uid"] == current["uid"]) if engineering
+                else _edit_api_view(current), "edits": views}
 
-    updated = {
-        **current, "polygon": patch.polygon, "shape_type": next_shape,
-        "revision": edit_revision(current) + 1,
-        "updated_at": _dt.now().isoformat(timespec="seconds"),
-    }
+    updated = {**current, "revision": edit_revision(current) + 1, "updated_at": _dt.now().isoformat(timespec="seconds")}
+    if engineering:
+        _check_dependents(edits, current["uid"], patch.expected_dependents)
+        updated["payload"] = {"polygon": patch.polygon, "shape_type": next_shape}
+        updated["authored_ifc_sha256"] = context.expected_source_sha256
+        updated["level_key"] = outcome["level_key"]
+        updated.pop("registered_ifc_sha256", None)
+        _check_engineering_polygon(updated, edits)
+        updated["confirmation"] = bind_confirmation(updated, context.confirmation)
+    else:
+        updated.update(polygon=patch.polygon, shape_type=next_shape)
     state["manual_edits"] = [updated if e.get("id") == edit_id else e for e in edits]
     _mark_semantic_stale(state, "Plan edit geometry changed. Regenerate the pedestrian model.")
     store.write(state)
-    return {"edit": updated, "edits": edits_with_review(state)}
+    views = edits_with_review(state)
+    return {"edit": next(edit for edit in views if edit["uid"] == updated["uid"]) if engineering else updated,
+            "edits": views}
 
 
 @app.delete("/api/edits/{edit_id}")
@@ -1316,6 +1536,8 @@ def delete_manual_edit(
     edit_id: str,
     expected_uid: str | None = Query(default=None, min_length=1),
     expected_revision: int | None = Query(default=None, ge=1),
+    expected_source_sha256: str | None = None,
+    expected_dependents: list[str] | None = Query(default=None),
 ) -> dict[str, Any]:
     state = store.read()
     edits = state.get("manual_edits") or []
@@ -1323,6 +1545,12 @@ def delete_manual_edit(
     if current is None:
         raise HTTPException(status_code=404, detail="ไม่พบรายการแก้ไขนี้")
     _check_edit_preconditions(current, expected_uid, expected_revision)
+    if is_engineering(current):
+        if expected_uid is None or expected_revision is None:
+            raise _edit_conflict("stale", "The edit UID and revision are required.")
+        _check_request_source(state, expected_source_sha256)
+        if current["kind"] in {"walkable", "endpoint_bind"}:
+            _check_dependents(edits, current["uid"], expected_dependents)
     state["manual_edits"] = [e for e in edits if e.get("id") != edit_id]
     _mark_semantic_stale(state, "Plan edit removed. Regenerate the pedestrian model.")
     store.write(state)
@@ -1358,6 +1586,11 @@ def write_build_manifest(result: dict[str, Any], gate: dict[str, Any], validatio
         "vissim": vissim_describe(),
         "manual_edits": [{**e, "status": (info.get("manual_edits_status") or {}).get(str(e.get("id")))}
                          for e in info.get("manual_edits", [])],
+        "engineering_edits": [
+            {**edit, "application": (info.get("engineering_edit_outcomes") or {}).get(edit["uid"])}
+            for edit in info.get("engineering_edits", [])
+        ],
+        "correction_impact": info.get("correction_impact"),
         **versions(),
         "source_ifc": {"name": upload.get("original_name"), "sha256": sha},
         "output_inpx": out.name,
@@ -1393,13 +1626,16 @@ def _current_gate(state: dict[str, Any], validation: dict[str, Any] | None = Non
     semantic_model = json.loads(semantic_path.read_text(encoding="utf-8"))
     if validation is None:
         build = state.get("build") or {}
-        validation = build.get("validation") if build.get("status") in ("validated", "success") else None
+        if build.get("semantic_path") == str(semantic_path) and build.get("status") in ("validated", "success"):
+            validation = build.get("validation")
     upload = state.get("upload") or {}
     overrides = (semantic_model.get("ifc_semantic") or {}).get("selection_overrides")
     if overrides is None:
         overrides = (state.get("selection") or {}).get("overrides", {})
     overview = _stair_overview_for(current_upload_or_404(state), upload["sha256"], overrides) if upload else None
-    return evaluate_gate(semantic_model, validation, overview)
+    return {**evaluate_gate(semantic_model, validation, overview),
+            "generation": semantic_path.name, "source_sha256": upload.get("sha256"),
+            "correction_impact": (semantic_model.get("ifc_semantic") or {}).get("correction_impact")}
 
 
 @app.get("/api/gate")

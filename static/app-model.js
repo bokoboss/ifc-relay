@@ -5,6 +5,7 @@
 window.addEventListener('manual-edit-selected', event => {
   const edit = event.detail?.edit;
   if (!edit) return;
+  clearEngineeringInspector();
   selectedElement = null;  // prevent IFC selection override controls changing an edit
   document.getElementById('emptyInspector').classList.add('hidden');
   document.getElementById('inspectorContent').classList.remove('hidden');
@@ -34,6 +35,7 @@ window.addEventListener('manual-edit-selected', event => {
 // A pedestrian-model object was clicked: show what Viswalk gets and where it came
 // from. Status buttons act on the source IFC element when there is exactly one.
 window.addEventListener('semantic-element-selected', event => {
+  clearEngineeringInspector();
   const { kind, source, sourceGuids, sourceItems } = event.detail || {};
   const src = source || {};
   const single = sourceItems?.length === 1 && sourceGuids?.length === 1 ? sourceItems[0] : null;
@@ -41,8 +43,9 @@ window.addEventListener('semantic-element-selected', event => {
   document.getElementById('emptyInspector').classList.add('hidden');
   document.getElementById('inspectorContent').classList.remove('hidden');
   document.getElementById('selectedName').textContent = src.name || SEMANTIC_KIND_TH[kind] || kind;
-  document.getElementById('selectedType').textContent =
-    `Generated · ${SEMANTIC_KIND_TH[kind] || kind}${single ? ` ← ${single.ifc_type}` : ''}`;
+  document.getElementById('selectedType').textContent = src.engineering_edit_uid
+    ? `วิศวกรยืนยัน · Revision ${src.engineering_edit_revision}`
+    : `Generated · ${SEMANTIC_KIND_TH[kind] || kind}${single ? ` ← ${single.ifc_type}` : ''}`;
   const level = (currentSemantic?.levels || []).find(l => Number(l.key) === Number(src.level_key ?? src.start_level));
   document.getElementById('selectedStorey').textContent = kind === 'vertical_connection' || kind === 'stair_direction'
     ? `ระดับ ${src.start_level} → ${src.end_level}`
@@ -92,6 +95,7 @@ const STATUS_TH = { auto: 'อัตโนมัติ', include: 'นำเข�
 
 function renderInspector(item) {
   if (!item) return;
+  clearEngineeringInspector();
   document.querySelectorAll('.status-btn').forEach(button => { button.disabled = false; });
   document.getElementById('emptyInspector').classList.add('hidden');
   document.getElementById('inspectorContent').classList.remove('hidden');
@@ -184,7 +188,6 @@ function renderSemanticSummary(result) {
   renderVerticalConnections(result.model?.vertical_connections || result.vertical_connections || []);
   renderOffLevelSlabs(result.model?.ifc_semantic?.off_level_slabs || result.ifc_semantic?.off_level_slabs || []);
   renderConnectivity(result.model?.ifc_semantic?.connectivity || result.ifc_semantic?.connectivity || null);
-  refreshEdits();
 
   const root = document.getElementById('semanticWarningList');
   root.innerHTML = '';
@@ -453,24 +456,28 @@ autoPrepareBtn.addEventListener('click', () => {
 });
 let autoPrepareTimer = null;
 let autoPrepareQueued = false;
+let autoPrepareForced = false;
 let preparing = false;
 
-function scheduleAutoPrepare() {
-  if (!autoPrepareOn()) return;
+function scheduleAutoPrepare({ force = false } = {}) {
+  autoPrepareForced ||= force;
+  if (!autoPrepareOn() && !autoPrepareForced) return;
   clearTimeout(autoPrepareTimer);
   autoPrepareTimer = setTimeout(runAutoPrepare, AUTO_PREPARE_DELAY);
 }
 
 function runAutoPrepare() {
-  if (!autoPrepareOn()) return;
+  if (!autoPrepareOn() && !autoPrepareForced) return;
   if (pendingShape || viewer()?.planHasFirstPoint?.()) { scheduleAutoPrepare(); return; }   // still drawing
   if (preparing || generateSemanticBtn.disabled) { autoPrepareQueued = true; return; }
-  prepareModel({ auto: true });
+  const force = autoPrepareForced;
+  autoPrepareForced = false;
+  prepareModel({ auto: true, force });
 }
 
 generateSemanticBtn.addEventListener('click', () => prepareModel());
 
-async function prepareModel({ auto = false } = {}) {
+async function prepareModel({ auto = false, force = false } = {}) {
   if (preparing) return;
   preparing = true;
   clearTimeout(autoPrepareTimer);
@@ -491,7 +498,10 @@ async function prepareModel({ auto = false } = {}) {
     setExportReady(committedCurrent);
     setBuildOutputReady(false);
     document.getElementById('stepSemantic').classList.toggle('done', committedCurrent);
-    if (!committedCurrent && autoPrepareOn()) autoPrepareQueued = true;
+    if (!committedCurrent && (autoPrepareOn() || force)) {
+      autoPrepareQueued = true;
+      autoPrepareForced ||= force;
+    }
 
     // The source IFC viewer is already open. After generating semantic geometry,
     // switch it to the simulation-facing walkable/obstacle model automatically.
@@ -517,6 +527,12 @@ async function prepareModel({ auto = false } = {}) {
       }
     } catch (error) {
       previewIssue = error?.message || String(error);
+    }
+    if (committedCurrent) {
+      await refreshEdits();
+      await refreshGate();
+    } else {
+      await refreshEdits();
     }
 
     const enginePath = document.getElementById('semanticEnginePath');

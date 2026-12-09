@@ -13,6 +13,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from connectivity_service import HEADROOM_CLEAR
+from engineering_edits import geometry_signature
 from ifc_vertical_service import SURFACE_MATCH_TOLERANCE
 from stair_geometry import AREA_EPS, EXPORT_GRID_M, clip_positive as _clip_positive, walking_band_projection
 
@@ -73,7 +74,7 @@ def _projection(points):
     return MultiPoint([p[:2] for p in points]).convex_hull
 
 
-def railing_interference(levels, areas, flights, obstacles, meshes):
+def railing_interference(levels, areas, flights, obstacles, meshes, *, source_rails=None):
     heights = {level["key"]: level["z"] for level in levels}
     voids = defaultdict(list)
     rails = defaultdict(list)
@@ -82,7 +83,9 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
             voids[obstacle["level_key"]].append(Polygon(obstacle["polygon"]))
         if obstacle.get("type") == "IfcRailing":
             rails[obstacle["ifc_entity_id"]].append(obstacle)
-    if not rails:
+    identities = dict(source_rails or {})
+    identities.update({entity: parts[0]["ifc_global_id"] for entity, parts in rails.items()})
+    if not identities:
         return []
 
     targets = flights + [a for a in areas if a.get("generated_level") and a.get("landing_support")]
@@ -95,7 +98,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
         prepare(region)
     tree = STRtree(regions)
     rows = []
-    for entity_id, parts in rails.items():
+    for entity_id, guid in identities.items():
+        parts = rails[entity_id]
         mesh = meshes[entity_id]
         coords = mesh["vertices"]
         vertices = np.asarray(coords).reshape(-1, 3)
@@ -129,6 +133,7 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
             target_levels = ([target["start_level"], target["end_level"]] if "start_level" in target
                              else [target["level_key"]])
             same_level = []
+            overlap_by_level = defaultdict(list)
             for part, part_footprint in zip(parts, part_footprints):
                 base = heights[part["level_key"]] + part["z_offset"]
                 top = base + part["height"]
@@ -137,6 +142,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                 actual_overlap = part_footprint.intersection(region)
                 if part["level_key"] in target_levels:
                     same_level.append(actual_overlap)
+                    if actual_overlap.area > AREA_EPS:
+                        overlap_by_level[part["level_key"]].append(actual_overlap)
                 contact = _projection(strip).intersection(actual_overlap)
                 extrusion_contacts.append(contact)
                 extrusions.append({"key": part["key"], "level_key": part["level_key"],
@@ -205,12 +212,14 @@ def railing_interference(levels, areas, flights, obstacles, meshes):
                 overlap_class = "exported_projection_only"
             else:
                 overlap_class = "no_positive_area_overlap"
-            rows.append({"source_global_id": parts[0]["ifc_global_id"], "target_key": target["key"],
+            rows.append({"source_global_id": guid, "target_key": target["key"],
                          "target_type": "flight" if "start_level" in target else "generated_landing",
                          "target_source_global_ids": target.get("ifc_source_global_ids") or [target.get("ifc_global_id")],
                          "target_levels": target_levels,
                          "xy_overlap_m2": exported.area, "extrusions": extrusions,
                          "same_level_overlap_m2": plan_overlap.area,
+                         "projection_overlap": [{"level_key": key, "wkb": geometry_signature(unary_union(parts))}
+                                                for key, parts in sorted(overlap_by_level.items())],
                          "source_walking_band_overlap_m2": physical_overlap.area,
                          "overlap_class": overlap_class,
                          "source_face_at_plane_outside_exported_footprint": outside_footprint,

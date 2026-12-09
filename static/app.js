@@ -292,6 +292,7 @@ async function refreshWorkflowState() {
 }
 
 function renderWorkflowState(state) {
+  renderInactiveEditNotice(state);
   const semantic = state.semantic || {};
   const build = state.build || {};
   const ready = semantic.status === 'ready';
@@ -324,6 +325,19 @@ function renderWorkflowState(state) {
     el.setAttribute('aria-description', words[steps[step]]);
   }
   document.getElementById('staleBanner').classList.toggle('hidden', !stale);
+}
+
+function renderInactiveEditNotice(state) {
+  const rows = state.inactive_manual_edits || [];
+  document.getElementById('inactiveEditNotice').classList.toggle('hidden', !rows.length);
+  document.getElementById('inactiveEditSummary').textContent =
+    `รายการแก้ไขที่เปิดใช้ไม่ได้ ${rows.length} รายการ · เก็บข้อมูลต้นฉบับไว้`;
+  const list = document.getElementById('inactiveEditList');
+  list.replaceChildren(...rows.map(({ record, reason }) => {
+    const item = document.createElement('li');
+    item.textContent = `${record?.id || '—'} · ${reason}`;
+    return item;
+  }));
 }
 
 document.getElementById('staleRegenerateBtn').addEventListener('click', () => generateSemanticBtn.click());
@@ -380,13 +394,17 @@ function viewer() {
   return window.IFCViewer || null;
 }
 
+function gateAllowsBuild(gate) {
+  return gate?.verification?.export_ready === true;
+}
+
 function setExportReady(ready) {
   downloadSemanticTopBtn.disabled = !ready;
   downloadEngineTopBtn.disabled = !ready;
   validateBtn.disabled = !ready;
   exportEngineBtn.disabled = !ready;
   // Build is refused only when the Engine cannot build the model.
-  buildViswalkBtn.disabled = !ready || !(currentGate && currentGate.passed);
+  buildViswalkBtn.disabled = !ready || !gateAllowsBuild(currentGate);
   if (!ready) {
     currentGate = null;
     document.getElementById('gateSection')?.classList.add('hidden');
@@ -448,7 +466,7 @@ async function ensureViewerModule() {
 
   if (!viewerModulePromise) {
     viewerRuntimeError = null;
-    viewerModulePromise = import('/static/app3d.js?v=041')
+    viewerModulePromise = import('/static/app3d.js?v=043')
       .then(() => {
         if (!window.IFCViewer) {
           throw new Error('app3d.js loaded but window.IFCViewer was not created.');
@@ -597,7 +615,8 @@ async function decidePendingImport(pending) {
     `การเปรียบเทียบ IFC: ${labels[identity.status] || identity.status}`;
   document.getElementById('importConfirmSpatial').textContent =
     `${(identity.reasons || []).join(' · ') || 'ตรวจหน่วยและระบบพิกัดเท่าที่ IFC ระบุ'} · ` +
-    'ระบบจะไม่ย้ายหรือแปลงพิกัดรูปทรงให้อัตโนมัติ';
+    'ระบบจะไม่ย้ายหรือแปลงพิกัดรูปทรงให้อัตโนมัติ' +
+    (pending.engineering_edit_count ? ' · ผลแก้ไขจากรายการตรวจใช้ต่อเมื่อพิกัดและหลักฐานตรงกัน' : '');
 
   const carry = document.getElementById('importConfirmCarry');
   const risk = document.getElementById('importConfirmRisk');
@@ -666,6 +685,9 @@ async function openSelectedFile() {
         setMessage('ยกเลิกการเปิดไฟล์ใหม่ · โครงการเดิมยังอยู่');
         return;
       }
+      resetPlanEditHistory();
+      clearEngineeringInspector();
+      renderEdits([]);
     }
     geometryLoadSeq += 1; // Only invalidate the existing viewer after confirmation.
     document.getElementById('fileMeta').textContent =

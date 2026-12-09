@@ -6,7 +6,7 @@
   <title>IFC Relay — IFC → INPX Model Builder</title>
   <meta name="theme-color" content="#14242c" />
   <link rel="preload" href="/static/fonts/ibm-plex-sans-thai-thai-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/static/app.css?v=11" />
+  <link rel="stylesheet" href="/static/app.css?v=13" />
 </head>
 <body>
   <svg class="hidden" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -71,6 +71,10 @@
           <div class="message-panel" role="status" aria-live="polite">
             <span id="messageText">พร้อมทำงาน · เลือกไฟล์ BIM เพื่อเริ่มต้น</span>
           </div>
+          <details id="inactiveEditNotice" class="hidden">
+            <summary id="inactiveEditSummary"></summary>
+            <ul id="inactiveEditList"></ul>
+          </details>
           <div class="toolbar-utilities">
             <details class="environment-menu">
             <summary class="environment-trigger"><span class="health-dot" aria-hidden="true"></span> Engine <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
@@ -211,6 +215,13 @@
               </div>
               <div id="planConfirm" class="plan-confirm hidden">
                 <span id="planConfirmText"></span>
+                <fieldset id="engineeringConfirmation" class="engineering-confirmation hidden">
+                  <legend>ยืนยันการแก้ไขจากรายการตรวจ</legend>
+                  <label>ผู้ยืนยัน <input id="engineeringActor" maxlength="500" required></label>
+                  <label>เหตุผล <input id="engineeringRationale" maxlength="500" required></label>
+                  <label>หลักฐานอ้างอิง <input id="engineeringEvidence" maxlength="500" required></label>
+                  <p id="engineeringError" role="alert"></p>
+                </fieldset>
                 <button id="planConfirmBtn" class="plan-tool walkable">บันทึก</button>
                 <button id="planCancelBtn" class="plan-tool">ยกเลิก</button>
               </div>
@@ -286,6 +297,7 @@
           </div>
 
           <div id="emptyInspector" class="empty-inspector"><svg class="icon empty-inspector-icon" aria-hidden="true"><use href="#i-target"/></svg>คลิกวัตถุในพื้นที่ 3D<br>เพื่อดูข้อมูลและกำหนดการใช้งาน</div>
+          <section id="engineeringIssueInspector" class="semantic-note hidden" aria-live="polite"></section>
 
           <div id="inspectorContent" class="hidden">
             <dl class="property-grid">
@@ -339,6 +351,10 @@
               <button type="button" class="issue-filter-btn" data-filter="stairs">บันไดและทางลาด <span data-filter-count="stairs"></span></button>
             </div>
             <div class="issue-group-block" data-group="checks">
+            <details id="correctionImpact" class="semantic-note hidden">
+              <summary>ผลกระทบจากการแก้ไข</summary>
+              <div id="correctionImpactRows"></div>
+            </details>
             <div id="gateSection" class="gate-section hidden">
               <h3>เรื่องที่ต้องตรวจใน Viswalk</h3>
               <p class="opening-candidates-note">สร้างไฟล์ได้เสมอเมื่อ Geometry Engine ไม่พบข้อผิดพลาด · รายการด้านล่างให้ไปตรวจหรือแก้ใน Viswalk และจะบันทึกเป็น checklist ข้างไฟล์ .inpx</p>
@@ -594,11 +610,11 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=062" defer></script>
-  <script src="/static/app-plan.js?v=056" defer></script>
-  <script src="/static/app-model.js?v=055" defer></script>
-  <script src="/static/app-review.js?v=054" defer></script>
+  <script src="/static/app.js?v=067" defer></script>
+  <script src="/static/app-plan.js?v=060" defer></script>
+  <script src="/static/app-model.js?v=056" defer></script>
+  <script src="/static/app-review.js?v=061" defer></script>
   <script src="/static/app-tree.js?v=054" defer></script>
-  <script src="/static/app-build.js?v=059" defer></script>
+  <script src="/static/app-build.js?v=062" defer></script>
 </body>
 </html>

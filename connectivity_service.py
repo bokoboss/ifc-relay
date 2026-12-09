@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from shapely import from_wkb
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from semantic_geometry import polygon_components
@@ -91,8 +92,7 @@ def corridor_identity(flight: dict[str, Any]) -> str | None:
     return f"{guid}:{index}" if guid and index else f"corridor-output:{flight['key']}"
 
 
-def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
-    levels = {int(l["key"]): l for l in model.get("levels", [])}
+def walking_blockers(model: dict[str, Any]) -> dict[int, list[Any]]:
     blockers: dict[int, list[Any]] = {}
     defaults = model.get("defaults") or {}
     for key, height_key, fallback in (("walls", "wall_height", 3.), ("columns", "column_height", 3.),
@@ -106,7 +106,13 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
             geom = _footprint(rec)
             if geom is not None and not geom.is_empty:
                 blockers.setdefault(int(rec["level_key"]), []).append(geom)
+    return blockers
 
+
+def analyze_connectivity(model: dict[str, Any], *, zones_out: list | None = None,
+                         bindings_out: dict[str, list[bool]] | None = None) -> dict[str, Any]:
+    levels = {int(l["key"]): l for l in model.get("levels", [])}
+    blockers = walking_blockers(model)
     endpoint_probes: dict[int, list[Any]] = {}
     for vc in model.get("vertical_connections", []):
         for end, geom in zip(("start", "end"), _ends(vc)):
@@ -175,8 +181,19 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
                 else:
                     hit = touching(support_key, geom)
                     reason = "connected" if hit else "no_free_walking_space"
+                    if support.get("status") == "engineering_bound":
+                        # The exported end and the approved approach must touch
+                        # the same free-space component. Exit reachability is a
+                        # separate graph query and cannot substitute for this.
+                        witness = from_wkb(support["receiving_approach_wkb"]).intersection(geom)
+                        hit = [i for i in hit if nodes[i]["geom"].intersection(witness).area > END_AREA_M2]
+                        if len(hit) != 1:
+                            reason = "ambiguous_receiving_component" if hit else "selected_receiving_component_not_touched"
+                            hit = []
             hits.append(hit)
             reasons[end] = reason
+            if bindings_out is not None and support.get("engineering_edit_uid"):
+                bindings_out.setdefault(support["engineering_edit_uid"], []).append(bool(hit))
         a, b = hits
         if not a or not b:
             dangling.append({"key": vc.get("key"), "ifc_global_id": vc.get("ifc_global_id"),
@@ -211,6 +228,9 @@ def analyze_connectivity(model: dict[str, Any]) -> dict[str, Any]:
         basis = "largest"
         main = ranked[0] if ranked else []
         unreached = ranked[1:]
+    if zones_out is not None:
+        reached = set(main)
+        zones_out.extend((node["level_key"], node["geom"], i in reached) for i, node in enumerate(nodes))
     isolated = []
     for group in unreached:
         for i in group:

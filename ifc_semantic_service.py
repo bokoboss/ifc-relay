@@ -263,6 +263,8 @@ def build_semantic_model(
     geometry_payload: dict[str, Any],
     selection_overrides: dict[str, str] | None = None,
     manual_edits: list[dict[str, Any]] | None = None,
+    *,
+    source_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Convert reviewed IFC geometry to Geometry Engine v0.3 input.
 
@@ -1147,10 +1149,16 @@ def build_semantic_model(
 
     # Engineer's manual plan edits (added floor / obstacles / passages).
     from manual_edits import apply_manual_edits, edit_revision, edit_shape_type, polygon_fingerprint
+    from engineering_edits import AreaEvidence, is_engineering, update_issue_outcomes
+    from engineering_geometry import GeometryCorrections
+    from stair_bindings import EndpointBindings
     manual_status: dict[str, dict[str, Any]] = {}
     exit_anchors: list[dict[str, Any]] = []
+    legacy_edits = [edit for edit in manual_edits or [] if not is_engineering(edit)]
+    engineering_edits = sorted((edit for edit in manual_edits or [] if is_engineering(edit)),
+                               key=lambda edit: (edit.get("issue_id", ""), edit["uid"]))
     manual_applied = apply_manual_edits(
-        manual_edits or [], areas=areas, walls=walls, obstacles=obstacles,
+        legacy_edits, areas=areas, walls=walls, obstacles=obstacles,
         level_z={int(lv["key"]): float(lv["z"]) for lv in levels}, warnings=warnings,
         status=manual_status, anchors=exit_anchors,
     )
@@ -1160,13 +1168,23 @@ def build_semantic_model(
             f"{manual_applied['passage']} passage (engineer-drawn, not from the IFC)."
         )
 
+    area_evidence = AreaEvidence(levels, areas, walls, columns, obstacles, exit_anchors, MODEL_DEFAULTS)
+    area_edits = [edit for edit in engineering_edits if edit.get("kind") == "walkable"]
+    endpoint_edits = [edit for edit in engineering_edits if edit.get("kind") == "endpoint_bind"]
+    geometry_edits = [edit for edit in engineering_edits if edit.get("kind") not in {"walkable", "endpoint_bind"}]
+    engineering_outcomes = area_evidence.apply(area_edits, source_sha256, areas=areas, warnings=warnings)
+    bindings = EndpointBindings(endpoint_edits, area_evidence, source_sha256)
+    geometry_corrections = GeometryCorrections(geometry_edits, area_evidence, source_sha256)
+    source_rails = {rail["ifc_entity_id"]: rail["ifc_global_id"] for rail in obstacles if rail.get("type") == "IfcRailing"}
     trim_ramp_end_overlaps(vertical_connections, areas, obstacles)
     from stair_treatments import refine_stairs, stair_source_mapping
     vertical_connections, obstacles = refine_stairs(
         {"defaults": MODEL_DEFAULTS, "levels": levels, "areas": areas, "walls": walls, "columns": columns,
          "obstacles": obstacles, "vertical_connections": vertical_connections},
-        model, mesh_by_id, support_surfaces, unit_scale,
+        model, mesh_by_id, support_surfaces, unit_scale, endpoint_bindings=bindings,
+        geometry_corrections=geometry_corrections,
     )
+    obstacles = geometry_corrections.clip_railings(obstacles, mesh_by_id)
 
     key_ranges = assign_key_ranges({
         "areas": areas,
@@ -1193,7 +1211,11 @@ def build_semantic_model(
     from railing_diagnostics import railing_interference
     railing_error = None
     try:
-        railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id)
+        railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id,
+                                              source_rails=source_rails)
+        for row in railing_review:
+            for part in row["projection_overlap"]:
+                part["level_ref"] = area_evidence.stable_level_ref(part["level_key"])
     except Exception as exc:  # noqa: BLE001 - a diagnostic must not stop the pedestrian model, but must not vanish either
         railing_review, railing_error = [], f"{type(exc).__name__}: {exc}"
         warnings.append(f"วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ ({railing_error}) · ตรวจราวบนแปลนด้วยตนเอง")
@@ -1204,6 +1226,9 @@ def build_semantic_model(
 
     # Pedestrian connectivity (graph of free walking space + stairs). Diagnostic only.
     from connectivity_service import analyze_connectivity, connectivity_warnings
+    zone_geometries: list = []
+    engineering_issues: list = []
+    linked_bindings: dict[str, list[bool]] = {}
     try:
         connectivity = analyze_connectivity({
             # The defaults the Geometry Engine will apply to records without their own
@@ -1213,13 +1238,44 @@ def build_semantic_model(
             "areas": areas, "walls": walls, "columns": columns, "obstacles": obstacles,
             "vertical_connections": vertical_connections,
             "anchors": exit_anchors,
-        })
+        }, zones_out=zone_geometries, bindings_out=linked_bindings)
         warnings.extend(connectivity_warnings(connectivity))
         for aid, hits in (connectivity.get("anchors") or {}).items():
             if aid in manual_status:
                 manual_status[aid]["zones_touched"] = hits
     except Exception as exc:  # noqa: BLE001 - never block conversion on a diagnostic
         connectivity = {"error": f"{type(exc).__name__}: {exc}"}
+    if not connectivity.get("error"):
+        engineering_issues = area_evidence.issues(zone_geometries)
+        update_issue_outcomes(area_edits, engineering_outcomes, zone_geometries)
+    for edit in endpoint_edits:
+        outcome = bindings.outcomes[edit["uid"]]
+        if outcome["state"] != "applied":
+            continue
+        links = linked_bindings.get(edit["uid"], [])
+        if not connectivity.get("error") and links and all(links):
+            outcome.update(issue_state="resolved", detail="The bound end touches the selected receiving component.")
+        else:
+            target = edit["target"]
+            outcome["detail"] = "Contact between the bound end and the selected receiving component is unverified."
+            diag("stair_endpoint_unresolved", [target["flight_global_id"]], end=target["end"],
+                 reason="selected_receiving_link_unverified", source_z=target["source_z"])
+    engineering_outcomes.update(bindings.outcomes)
+    interference_keys = {row["target_key"] for row in railing_review if row["target_type"] == "flight"
+                         and row["overlap_class"] in {"physical_walking_band", "exported_projection_only"}}
+    unresolved_keys = {row["key"] for row in connectivity.get("stairs_not_linked", [])} | interference_keys
+    edited_outputs = defaultdict(set)
+    edited_sources = {}
+    for flight in vertical_connections:
+        if uid := flight.get("engineering_corridor_uid"):
+            edited_outputs[uid].add(flight["key"])
+            edited_sources[uid] = flight["ifc_global_id"]
+    obstructed = {row["flight_global_id"] for row in geometry_corrections.physical_obstructions}
+    for uid, keys in edited_outputs.items():
+        if not (keys & unresolved_keys or connectivity.get("error") or railing_error or edited_sources[uid] in obstructed):
+            geometry_corrections.outcomes[uid].update(issue_state="resolved",
+                                                     detail="Corrected corridors connect at both ends with no confirmed corridor or railing obstruction.")
+    engineering_outcomes.update(geometry_corrections.outcomes)
 
     # ---------------------------------------------------------
     # Summary / audit metadata
@@ -1319,7 +1375,7 @@ def build_semantic_model(
                                                    and not connectivity.get("isolated_zones"),
                              "viswalk_verified": False},
             "connectivity": connectivity,
-            "manual_edits": list(manual_edits or []),
+            "manual_edits": legacy_edits,
             # Immutable record of inputs actually used by this semantic generation.
             # Keeping both UID and normalized geometry prevents a revised E1 from
             # inheriting the old E1's 'applied' review status after PATCH.
@@ -1331,10 +1387,18 @@ def build_semantic_model(
                     "shape_type": edit_shape_type(e),
                     "polygon_fingerprint": polygon_fingerprint(e.get("polygon")),
                 }
-                for e in manual_edits or []
+                for e in legacy_edits
             ],
             "manual_edits_applied": manual_applied,
             "manual_edits_status": manual_status,
+            "engineering_edits": engineering_edits,
+            "source_sha256": source_sha256,
+            "engineering_edit_outcomes": engineering_outcomes,
+            "engineering_issues": engineering_issues,
+            "engineering_endpoint_issues": bindings.issues,
+            "engineering_corridor_issues": geometry_corrections.corridor_issues,
+            "physical_corridor_obstructions": geometry_corrections.physical_obstructions,
+            "engineering_barrier_issues": geometry_corrections.barrier_issues,
             "door_logic": {
                 "source_doors": source_door_count,
                 "included_doors": included_door_count,
@@ -1378,7 +1442,8 @@ def build_semantic_to_file(path: Path, output_path: Path, overrides: dict[str, s
     from ifc_geometry_service import extract_ifc_geometry
 
     geometry = extract_ifc_geometry(path, cache_path=geometry_cache_path, **geometry_kwargs)
-    model = build_semantic_model(path, geometry, overrides, manual_edits or [])
+    model = build_semantic_model(path, geometry, overrides, manual_edits or [],
+                                 source_sha256=geometry_kwargs.get("source_sha256"))
     write_semantic_model(output_path, model)
     info = model["ifc_semantic"]
     return {"summary": info["summary"], "warnings": info["warnings"],
