@@ -1213,6 +1213,9 @@ def build_semantic_model(
     try:
         railing_review = railing_interference(levels, areas, vertical_connections, obstacles, mesh_by_id,
                                               source_rails=source_rails)
+        for row in railing_review:
+            for part in row["projection_overlap"]:
+                part["level_ref"] = area_evidence.stable_level_ref(part["level_key"])
     except Exception as exc:  # noqa: BLE001 - a diagnostic must not stop the pedestrian model, but must not vanish either
         railing_review, railing_error = [], f"{type(exc).__name__}: {exc}"
         warnings.append(f"วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ ({railing_error}) · ตรวจราวบนแปลนด้วยตนเอง")

@@ -13,6 +13,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from connectivity_service import HEADROOM_CLEAR
+from engineering_edits import geometry_signature
 from ifc_vertical_service import SURFACE_MATCH_TOLERANCE
 from stair_geometry import AREA_EPS, EXPORT_GRID_M, clip_positive as _clip_positive, walking_band_projection
 
@@ -132,6 +133,7 @@ def railing_interference(levels, areas, flights, obstacles, meshes, *, source_ra
             target_levels = ([target["start_level"], target["end_level"]] if "start_level" in target
                              else [target["level_key"]])
             same_level = []
+            overlap_by_level = defaultdict(list)
             for part, part_footprint in zip(parts, part_footprints):
                 base = heights[part["level_key"]] + part["z_offset"]
                 top = base + part["height"]
@@ -140,6 +142,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes, *, source_ra
                 actual_overlap = part_footprint.intersection(region)
                 if part["level_key"] in target_levels:
                     same_level.append(actual_overlap)
+                    if actual_overlap.area > AREA_EPS:
+                        overlap_by_level[part["level_key"]].append(actual_overlap)
                 contact = _projection(strip).intersection(actual_overlap)
                 extrusion_contacts.append(contact)
                 extrusions.append({"key": part["key"], "level_key": part["level_key"],
@@ -214,6 +218,8 @@ def railing_interference(levels, areas, flights, obstacles, meshes, *, source_ra
                          "target_levels": target_levels,
                          "xy_overlap_m2": exported.area, "extrusions": extrusions,
                          "same_level_overlap_m2": plan_overlap.area,
+                         "projection_overlap": [{"level_key": key, "wkb": geometry_signature(unary_union(parts))}
+                                                for key, parts in sorted(overlap_by_level.items())],
                          "source_walking_band_overlap_m2": physical_overlap.area,
                          "overlap_class": overlap_class,
                          "source_face_at_plane_outside_exported_footprint": outside_footprint,

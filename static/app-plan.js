@@ -389,8 +389,8 @@ function confirmDependentEdits(edit) {
   const dependents = current.dependent_edit_uids || [];
   if (dependents.length) {
     const names = dependents.map(uid => lastEdits.find(item => item.uid === uid)?.id || uid);
-    if (!window.confirm(`การเปลี่ยนพื้นที่เดินนี้อาจทำให้จุดเชื่อมปลายบันได ${names.join(', ')} ต้องตรวจใหม่ · ดำเนินการต่อหรือไม่?`))
-      throw new Error('ยกเลิกการเปลี่ยนพื้นที่เดิน');
+    if (!window.confirm(`การเปลี่ยนรายการนี้อาจทำให้รายการแก้ไขที่พึ่งพาอยู่ ${names.join(', ')} ต้องตรวจใหม่ · ดำเนินการต่อหรือไม่?`))
+      throw new Error('ยกเลิกการเปลี่ยนรายการแก้ไข');
   }
   return dependents;
 }

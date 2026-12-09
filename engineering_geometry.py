@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import math
 
 from shapely import from_wkb
-from shapely.geometry import MultiPoint, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Polygon, box
 from shapely.ops import unary_union
 
 from connectivity_service import HEADROOM_CLEAR
@@ -62,6 +62,28 @@ def _clear_bands(bounds, forbidden):
     return result
 
 
+def _slab_over_run(slab, flight, frame, elevations):
+    """Exclude only the material in the proven local floor/flight joint."""
+    shape = frame.local(slab["polygon"])
+    guid = slab["global_id"]
+    if not guid:
+        return shape
+    for index, end in enumerate(("start", "end")):
+        support = flight["endpoint_support"][end]
+        if (support.get("source_global_id") != guid or slab["level_key"] != flight[f"{end}_level"]
+                or abs(slab["z"] - elevations[index]) > SURFACE_MATCH_TOLERANCE):
+            continue
+        x = 0 if end == "start" else frame.length
+        outside = (x - END_OVERLAP, x) if end == "start" else (x, x + END_OVERLAP)
+        edge = LineString([(x, 0), (x, frame.width)])
+        joint = shape.intersection(box(x-END_OVERLAP, 0, x+END_OVERLAP, frame.width))
+        parts = [part for part in polygon_components(joint) if part.intersection(edge).length > EDGE_NUMERIC_M
+                 and part.intersection(box(outside[0], 0, outside[1], frame.width)).area > AREA_EPS]
+        if parts:
+            shape = shape.difference(unary_union(parts))
+    return shape
+
+
 def _corridor_clearance(flight, frame, bounds, bands):
     levels = [flight[f"{end}_level"] for end in ("start", "end")]
     elevations = [bands.z[level] + flight[f"{end}_z_offset"] for level, end in zip(levels, ("start", "end"))]
@@ -81,14 +103,14 @@ def _corridor_clearance(flight, frame, bounds, bands):
     blocked = []
     # Intersect footprints with the portion of the incline where the effective
     # obstacle height overlaps the walking band. Includes project plan edits.
-    barriers = list(bands.barriers_in(run))
-    barriers.extend((slab["bottom_z"], slab["z"], slab["global_id"], slab["polygon"])
+    barriers = [(base, top, frame.local(shape)) for base, top, _, shape in bands.barriers_in(run)]
+    barriers.extend((slab["bottom_z"], slab["z"], _slab_over_run(slab, flight, frame, elevations))
                     for slab in bands.slabs if slab["polygon"].intersects(run))
-    for base, top, _, shape in barriers:
+    for base, top, shape in barriers:
         left = max(0., (base - HEADROOM_CLEAR - start_z) / slope)
         right = min(frame.length, (top - start_z) / slope)
         if right - left > EDGE_NUMERIC_M:
-            contact = frame.local(shape).intersection(box(left, 0, right, frame.width))
+            contact = shape.intersection(box(left, 0, right, frame.width))
             if contact.area > AREA_EPS:
                 blocked.append(contact)
     blocked.extend(frame.local(walking_band_projection(rail.triangles, plane, include_face_traces=True))
@@ -164,6 +186,8 @@ class GeometryCorrections:
             "level_key": flight["start_level"], "point": frame.point(frame.length / 2, frame.width / 2),
             "origin": frame.origin.tolist(), "run": frame.run.tolist(), "cross": frame.cross.tolist(),
             "length_m": frame.length, "width_m": frame.width, "clear_intervals_m": clear,
+            "endpoint_dependencies": [uid for end in ("start", "end")
+                                      if (uid := flight["endpoint_support"][end].get("engineering_edit_uid"))],
             "automatic_intervals_m": current, "effective_intervals_m": current,
             "editable": bool(clear),
             "target_fingerprint": digest([target, refs, endpoint_evidence, flight["bottom_edge"], flight["top_edge"],

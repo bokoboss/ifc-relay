@@ -471,6 +471,12 @@ def _commit_import_state(
         edits = [{**edit, "registered_ifc_sha256": upload["sha256"]}
                  if is_engineering(edit) and reviews.get(edit["uid"]) in {"applied", "no_effect"}
                  else edit for edit in edits]
+    previous_semantic = previous.get("semantic") or {}
+    comparison = ({"path": previous_semantic["path"], "source_sha256": old_upload["sha256"],
+                   "converter_version": previous_semantic.get("converter_version"),
+                   "has_correction_history": True}
+                  if verified_registration and carry_manual_edits and previous_semantic.get("path")
+                  and not previous_semantic.get("superseded") and any(is_engineering(edit) for edit in edits) else None)
     return {
         "schema_version": PROJECT_STATE_VERSION,
         "upload": upload,
@@ -485,6 +491,7 @@ def _commit_import_state(
         "semantic": None,
         "build": {"status": "not_ready"},
         "manual_edits": edits,
+        "previous_correction_semantic": comparison,
     }
 
 
@@ -977,9 +984,11 @@ def generate_ifc_semantic() -> dict[str, Any]:
                              "source_sha256": sha},
         )
         semantic = json.loads(output_path.read_text(encoding="utf-8"))
-        previous = state.get("semantic") or {}
+        registered_previous = state.get("previous_correction_semantic")
+        previous = (state.get("semantic") or registered_previous or {})
         info = semantic["ifc_semantic"]
         if (previous.get("converter_version") == SEMANTIC_CONVERTER_VERSION and previous.get("path")
+                and not previous.get("superseded")
                 and (previous.get("has_correction_history") or info.get("engineering_edits"))):
             from correction_impact import correction_impact
             from ifc_semantic_service import write_semantic_model
@@ -989,7 +998,8 @@ def generate_ifc_semantic() -> dict[str, Any]:
             except (OSError, ValueError, KeyError):
                 before = {}
             if before:
-                if impact := correction_impact(before, info):
+                registered = previous is registered_previous and before.get("source_sha256") == previous["source_sha256"]
+                if impact := correction_impact(before, info, registered_revision=registered):
                     info["correction_impact"] = impact
                     write_semantic_model(output_path, semantic)
     except Exception as exc:
@@ -1014,7 +1024,10 @@ def generate_ifc_semantic() -> dict[str, Any]:
             "summary": summary,
             "warnings": warnings,
             "has_correction_history": bool(info.get("engineering_edits") or info.get("correction_impact")),
+            "superseded": changed_meanwhile,
         }
+        if not changed_meanwhile:
+            state.pop("previous_correction_semantic", None)
         state["build"] = ({
             "status": "selection_changed",
             "message": "Inputs changed during semantic generation. Regenerate before export or validate.",
@@ -1252,7 +1265,7 @@ def edits_with_review(state: dict[str, Any]) -> list[dict[str, Any]]:
             fallback_level = current["level_key"] if source_sha256 == edit["authored_ifc_sha256"] else None
             out.append({**current, "level_key": outcome.get("level_key", fallback_level),
                         "current_source_sha256": source_sha256, "review": outcome,
-                        "dependent_edit_uids": _dependent_uids(edits, edit["uid"]) if edit["kind"] == "walkable" else []})
+                        "dependent_edit_uids": _dependent_uids(edits, edit["uid"])})
             continue
         snapshot = snapshots.get(eid)
         uid = str(edit.get("uid") or edit.get("created_at") or "")
@@ -1402,6 +1415,8 @@ def _add_engineering_edit(request: EngineeringCreate) -> dict[str, Any]:
         validate = corridor_problem if edit["kind"] == "corridor_set" else clip_problem
         if problem := validate(edit["payload"], issue):
             raise HTTPException(status_code=400, detail=problem)
+        if edit["kind"] == "corridor_set":
+            edit["endpoint_dependencies"] = issue["endpoint_dependencies"]
     edit["confirmation"] = bind_confirmation(edit, request.confirmation)
     existing.append(edit)
     receipts[request.request_id] = {"hash": request_hash, "uid": edit["uid"]}
@@ -1417,15 +1432,22 @@ def _check_request_source(state: dict[str, Any], expected: str | None) -> None:
 
 
 def _dependent_uids(edits, uid):
-    return sorted(edit["uid"] for edit in edits if edit.get("kind") == "endpoint_bind"
-                  and (edit["target"]["receiving"].get("dependency") or [None])[0] == uid)
+    parent = next((edit for edit in edits if edit.get("uid") == uid), {})
+    flight = (parent.get("target") or {}).get("flight_global_id") if parent.get("kind") == "endpoint_bind" else None
+    return sorted(edit["uid"] for edit in edits if (
+        edit.get("kind") == "endpoint_bind"
+        and (edit["target"]["receiving"].get("dependency") or [None])[0] == uid
+    ) or (
+        edit.get("kind") == "corridor_set" and (uid in edit.get("endpoint_dependencies", ())
+        or ("endpoint_dependencies" not in edit and flight and edit["target"]["flight_global_id"] == flight))
+    ))
 
 
 def _check_dependents(edits, uid, expected):
     dependents = _dependent_uids(edits, uid)
     if sorted(expected or []) != dependents:
         raise HTTPException(status_code=409, detail={
-            "code": "dependencies", "message": "This change affects dependent endpoint bindings. Review them before continuing.",
+            "code": "dependencies", "message": "This change affects dependent engineering corrections. Review them before continuing.",
             "dependent_edit_uids": dependents,
         })
 
@@ -1519,7 +1541,7 @@ def delete_manual_edit(
         if expected_uid is None or expected_revision is None:
             raise _edit_conflict("stale", "The edit UID and revision are required.")
         _check_request_source(state, expected_source_sha256)
-        if current["kind"] == "walkable":
+        if current["kind"] in {"walkable", "endpoint_bind"}:
             _check_dependents(edits, current["uid"], expected_dependents)
     state["manual_edits"] = [e for e in edits if e.get("id") != edit_id]
     _mark_semantic_stale(state, "Plan edit removed. Regenerate the pedestrian model.")

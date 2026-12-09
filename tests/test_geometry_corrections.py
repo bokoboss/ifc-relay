@@ -12,12 +12,51 @@ from tests.test_engineering_edits import _regenerate
 from tests.test_manual_edits import client
 
 
-def corridor_building():
+def corridor_building(start_overlap=0, end_overlap=0):
     b = Building([0, 1.5])
     flight = b.flight(0, 3, 0, 2, 0, 1.5, storey=b.storeys[0], NumberOfRisers=8)
-    lower = b.slab([(-4,-1), (0,-1), (0,3), (-4,3)], 0, b.storeys[0])
-    upper = b.slab([(3,-1), (7,-1), (7,3), (3,3)], 1.5, b.storeys[1])
+    lower = b.slab([(-4,-1), (start_overlap,-1), (start_overlap,3), (-4,3)], 0, b.storeys[0])
+    upper = b.slab([(3-end_overlap,-1), (7,-1), (7,3), (3-end_overlap,3)], 1.5, b.storeys[1])
     return b, flight, lower, upper
+
+
+@pytest.mark.parametrize("start,end", [(0,0), (0,.05), (.05,0), (.05,.05)])
+def test_local_receiving_slab_overlap_is_clear(client, tmp_path, start, end):
+    b = corridor_building(start, end)
+    result = prepare_endpoints(client, b, tmp_path / "local-support.ifc")
+    assert result["vertical_connections"][0]["endpoint_support"]["end"]["status"] == "exact"
+    assert result["ifc_semantic"]["engineering_corridor_issues"][0]["clear_intervals_m"] == [[0, 2]]
+
+
+@pytest.mark.parametrize("case", ["overhead", "unrelated", "extended"])
+def test_other_slab_intrusion_still_blocks_clearance(client, tmp_path, case):
+    fixture = corridor_building(0, .5 if case == "extended" else 0)
+    b = fixture[0]
+    if case != "extended":
+        z = 1.5 if case == "unrelated" else 1.8
+        b.slab(_cover(1, -.4, 1.8, 2.4), z, b.storeys[1], predefined="LANDING")
+    result = prepare_endpoints(client, fixture, tmp_path / "intruding-slab.ifc")
+    assert result["ifc_semantic"]["engineering_corridor_issues"][0]["clear_intervals_m"] == []
+
+
+@pytest.mark.parametrize("input_kind", ["legacy", "selection", "revision"])
+def test_impact_reports_invalidation_without_edit_mutation(input_kind):
+    from correction_impact import correction_impact
+
+    edit = {"uid": "corridor", "id": "E1", "kind": "corridor_set", "issue_id": "target",
+            "target": {"flight_global_id": "flight"}}
+    before = {"engineering_edits": [edit], "source_sha256": "first",
+              "engineering_edit_outcomes": {"corridor": {"state": "applied"}}}
+    after = {**before, "engineering_edit_outcomes": {"corridor": {"state": "stale"}}}
+    after.update({"legacy": {"manual_edits": [{"kind": "obstacle"}]},
+                  "selection": {"selection_overrides": {"rail": "include"}},
+                  "revision": {"source_sha256": "second"}}[input_kind])
+    if input_kind == "revision":
+        assert correction_impact(before, after) is None
+    impact = correction_impact(before, after, registered_revision=input_kind == "revision")
+    assert impact["basis"] == "mixed_inputs"
+    assert impact["intended"] == []
+    assert [item["uid"] for item in impact["invalidated_edits"]] == ["corridor"]
 
 
 def edit_request(client, issue, payload):
@@ -268,3 +307,64 @@ def test_impact_separates_intended_resolution_from_other_diagnostic_changes():
     assert [item["issue_state"] for item in report["intended"]] == ["resolved"]
     assert [item["source_ids"] for item in report["additional_resolved"]] == [["two"]]
     assert [item["source_ids"] for item in report["introduced"]] == [["three"]]
+
+
+def test_clip_and_corridor_claim_only_their_directly_addressed_findings():
+    from correction_impact import correction_impact
+    from engineering_edits import geometry_signature
+
+    ref = ["storey", ["ground"]]
+    projected = {"source_global_id": "rail", "target_type": "flight", "target_source_global_ids": ["flight"],
+                 "overlap_class": "exported_projection_only",
+                 "projection_overlap": [{"level_ref": ref, "wkb": geometry_signature(box(.1, .1, .9, .9))}]}
+    physical = {**projected, "overlap_class": "physical_walking_band"}
+    prior = {"railing_interference": [projected, physical],
+             "connectivity": {"stairs_not_linked": [{"ifc_global_id": "flight", "bottom_connected": False,
+                                                    "top_connected": True, "key": 500}]}}
+    clip = {"uid": "clip", "id": "E1", "kind": "barrier_projection_clip", "issue_id": "scope",
+            "target": {"barrier_global_id": "rail", "level_ref": ref}, "payload": {"polygon": _cover(0, 0, 1, 1)}}
+    corridor = {"uid": "corridor", "id": "E2", "kind": "corridor_set", "issue_id": "run",
+                "target": {"flight_global_id": "flight"}}
+    later = {"engineering_edits": [clip, corridor], "engineering_edit_outcomes":
+             {e["uid"]: {"state": "applied", "issue_state": "resolved"} for e in (clip, corridor)}}
+    report = correction_impact(prior, later)
+    assert [[row["kind"] for row in entry["resolved_findings"]] for entry in report["intended"]] == [
+        ["exported_projection_only"], ["stairs_not_linked"]]
+    assert [row["kind"] for row in report["additional_resolved"]] == ["physical_walking_band"]
+
+
+def test_endpoint_delete_requires_acknowledging_corridor_dependent(client, tmp_path):
+    from tests.test_endpoint_bindings import endpoint_building, request_for_endpoint
+
+    fixture = endpoint_building(supported_start=True)
+    model = prepare_endpoints(client, fixture, tmp_path / "dependency.ifc")
+    request = request_for_endpoint(client, model, "end", fixture[3].GlobalId)
+    endpoint = client.post("/api/edits", json=request).raise_for_status().json()["edit"]
+    model = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
+    [issue] = model["ifc_semantic"]["engineering_corridor_issues"]
+    corridor = client.post("/api/edits", json=edit_request(client, issue, {"intervals_m": [[.2, 1.8]]})
+                           ).raise_for_status().json()["edit"]
+    client.post("/api/ifc/semantic").raise_for_status()
+    params = {"expected_uid": endpoint["uid"], "expected_revision": endpoint["revision"],
+              "expected_source_sha256": request["expected_source_sha256"]}
+    url = f"/api/edits/{endpoint['id']}"
+    response = client.delete(url, params=params)
+    assert response.status_code == 409 and response.json()["detail"]["dependent_edit_uids"] == [corridor["uid"]]
+    client.delete(url, params={**params, "expected_dependents": corridor["uid"]}).raise_for_status()
+    info = client.post("/api/ifc/semantic").raise_for_status().json()["model"]["ifc_semantic"]
+    assert info["engineering_edit_outcomes"][corridor["uid"]]["state"] == "stale"
+    assert info["correction_impact"]["invalidated_edits"][0]["uid"] == corridor["uid"]
+
+
+def test_legacy_obstacle_regeneration_reports_corridor_invalidation(client, tmp_path):
+    model = prepare_endpoints(client, corridor_building(), tmp_path / "legacy-invalidation.ifc")
+    [issue] = model["ifc_semantic"]["engineering_corridor_issues"]
+    corridor = client.post("/api/edits", json=edit_request(client, issue, {"intervals_m": [[.2, 1.8]]})
+                           ).raise_for_status().json()["edit"]
+    client.post("/api/ifc/semantic").raise_for_status()
+    client.post("/api/edits", json={"kind": "obstacle", "level_key": 2, "polygon": _cover(1.2, .8, 1.5, 1.2)}
+                ).raise_for_status()
+    info = client.post("/api/ifc/semantic").raise_for_status().json()["model"]["ifc_semantic"]
+    assert info["engineering_edit_outcomes"][corridor["uid"]]["state"] == "stale"
+    assert info["correction_impact"]["basis"] == "mixed_inputs"
+    assert info["correction_impact"]["invalidated_edits"][0]["uid"] == corridor["uid"]

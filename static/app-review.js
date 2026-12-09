@@ -490,7 +490,8 @@ function renderCorrectionImpact(impact) {
   const buckets = [
     ['รายการที่ตั้งใจแก้', impact.intended, row => `${row.id} · ${{
       resolved: 'แก้แล้ว', open: 'ยังเปิดอยู่', removed: 'ลบรายการแก้ไข', unverified: 'ยังยืนยันไม่ได้',
-    }[row.issue_state]}`],
+    }[row.issue_state]}${row.resolved_findings?.length
+      ? ' · ' + row.resolved_findings.map(describeImpactFinding).join(' / ') : ''}`],
     ['ปัญหาอื่นที่หายไป', impact.additional_resolved, describeImpactFinding],
     ['ปัญหาใหม่', impact.introduced, describeImpactFinding],
     ['รายการแก้ไขที่ต้องตรวจซ้ำ', impact.invalidated_edits, row => `${row.id} · ${row.detail || row.state}`],
