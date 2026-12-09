@@ -368,3 +368,21 @@ def test_legacy_obstacle_regeneration_reports_corridor_invalidation(client, tmp_
     assert info["engineering_edit_outcomes"][corridor["uid"]]["state"] == "stale"
     assert info["correction_impact"]["basis"] == "mixed_inputs"
     assert info["correction_impact"]["invalidated_edits"][0]["uid"] == corridor["uid"]
+
+
+def test_selection_regeneration_reports_corridor_invalidation(client, tmp_path):
+    fixture = corridor_building()
+    b = fixture[0]
+    obstacle = b.box("IfcColumn", 1.2, .8, 1.5, 1.2, 1.5, 3, b.storeys[1])
+    prepare_endpoints(client, fixture, tmp_path / "selection-invalidation.ifc")
+    client.post("/api/selection", json={"global_id": obstacle.GlobalId, "status": "exclude"}).raise_for_status()
+    model = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
+    [issue] = model["ifc_semantic"]["engineering_corridor_issues"]
+    corridor = client.post("/api/edits", json=edit_request(client, issue, {"intervals_m": [[.2, 1.8]]})
+                           ).raise_for_status().json()["edit"]
+    client.post("/api/ifc/semantic").raise_for_status()
+    client.post("/api/selection", json={"global_id": obstacle.GlobalId, "status": "include"}).raise_for_status()
+    info = client.post("/api/ifc/semantic").raise_for_status().json()["model"]["ifc_semantic"]
+    assert info["engineering_edit_outcomes"][corridor["uid"]]["state"] == "stale"
+    assert info["correction_impact"]["basis"] == "mixed_inputs"
+    assert info["correction_impact"]["invalidated_edits"][0]["uid"] == corridor["uid"]

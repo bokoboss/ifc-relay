@@ -1265,13 +1265,16 @@ def build_semantic_model(
                          and row["overlap_class"] in {"physical_walking_band", "exported_projection_only"}}
     unresolved_keys = {row["key"] for row in connectivity.get("stairs_not_linked", [])} | interference_keys
     edited_outputs = defaultdict(set)
+    edited_sources = {}
     for flight in vertical_connections:
         if uid := flight.get("engineering_corridor_uid"):
             edited_outputs[uid].add(flight["key"])
+            edited_sources[uid] = flight["ifc_global_id"]
+    obstructed = {row["flight_global_id"] for row in geometry_corrections.physical_obstructions}
     for uid, keys in edited_outputs.items():
-        if not (keys & unresolved_keys or connectivity.get("error") or railing_error):
+        if not (keys & unresolved_keys or connectivity.get("error") or railing_error or edited_sources[uid] in obstructed):
             geometry_corrections.outcomes[uid].update(issue_state="resolved",
-                                                     detail="Corrected corridors connect at both ends with no physical or projected railing overlap.")
+                                                     detail="Corrected corridors connect at both ends with no confirmed corridor or railing obstruction.")
     engineering_outcomes.update(geometry_corrections.outcomes)
 
     # ---------------------------------------------------------
@@ -1394,6 +1397,7 @@ def build_semantic_model(
             "engineering_issues": engineering_issues,
             "engineering_endpoint_issues": bindings.issues,
             "engineering_corridor_issues": geometry_corrections.corridor_issues,
+            "physical_corridor_obstructions": geometry_corrections.physical_obstructions,
             "engineering_barrier_issues": geometry_corrections.barrier_issues,
             "door_logic": {
                 "source_doors": source_door_count,

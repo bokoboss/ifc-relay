@@ -27,7 +27,7 @@ from connectivity_service import _footprint, corridor_identity
 # the obstacle is treated as standing where that level has no floor.
 NO_FLOOR_SHARE = 0.9
 
-POLICY_VERSION = "a5.3"
+POLICY_VERSION = "a5.4"
 
 def fingerprint(item_id: str, identities: list[str]) -> str:
     payload = json.dumps([POLICY_VERSION, item_id, sorted(identities)], ensure_ascii=False)
@@ -72,6 +72,16 @@ def gate_items(semantic: dict[str, Any], validation: dict[str, Any] | None,
                            "วินิจฉัยราวที่ทับแนวบันไดหรือชานพักไม่สำเร็จ",
                            "ระบบข้ามการวินิจฉัยราว ไม่ได้แปลว่าไม่มีราวทับ · ตรวจราวบนแปลนและใน IFC ก่อนยืนยัน"))
     railings = info.get("railing_interference", [])
+    obstructions = info.get("physical_corridor_obstructions", [])
+    if obstructions:
+        refs = [str(row["flight_global_id"] or row["flight_entity_id"]) for row in obstructions]
+        item = _item("physical_corridor_obstruction", "check", refs, "สิ่งกีดขวางในแนวเดินบนบันได",
+                     "พบรูปทรงกีดขวางแนวเดินที่ส่งออก · ตรวจชิ้นต้นทางและความสูงใช้งาน")
+        catalog = {issue["guid"]: issue for issue in info.get("engineering_corridor_issues", [])}
+        item["targets"] = [{**catalog[row["flight_global_id"]], "physical_sources": row["sources"]}
+                           if row["flight_global_id"] in catalog
+                           else {"kind": "none", "label": str(row["flight_entity_id"])} for row in obstructions[:200]]
+        items.append(item)
     for physical, item_id in ((True, "physical_railing_interference"), (False, "railing_interference")):
         rows = [r for r in railings if (r.get("overlap_class") == "physical_walking_band") == physical]
         if not rows:
@@ -354,7 +364,8 @@ def evaluate_gate(semantic: dict[str, Any], validation: dict[str, Any] | None,
     connectivity_valid = (not con.get("error") and not con.get("stairs_not_linked") and not con.get("isolated_zones")
                           if isinstance(con, dict) and "zones" in con else None)
     readiness_checks = {"stair_endpoint_review", "physical_export_overlap", "export_boundary_contact",
-                        "viswalk_logged_issues", "railing_diagnostic_failed", "physical_railing_interference", "landing_review",
+                        "viswalk_logged_issues", "railing_diagnostic_failed", "physical_railing_interference",
+                        "physical_corridor_obstruction", "landing_review",
                         "stair_review_pending", "stairs_not_linked", "ramp_not_on_area",
                         "missing_vertical_connection", "connectivity_failed"}
     initialization_blockers = sorted(readiness_checks.intersection(to_check))

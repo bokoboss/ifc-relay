@@ -259,5 +259,8 @@ def test_opt_in_revision_carry_checks_generated_landing_evidence(client, tmp_pat
     outcome = model["ifc_semantic"]["engineering_edit_outcomes"][edit["uid"]]
     if changed:
         assert outcome["state"] == "stale"
+        impact = model["ifc_semantic"]["correction_impact"]
+        assert impact["basis"] == "mixed_inputs"
+        assert impact["intended"] == [] and impact["invalidated_edits"][0]["uid"] == edit["uid"]
     else:
         assert outcome["state"] == "applied" and outcome["level_key"] != edit["level_key"]

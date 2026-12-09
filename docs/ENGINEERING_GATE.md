@@ -44,6 +44,10 @@ Edits drawn in the 2D plan (`manual_edits.py`: added walkable floor, added obsta
 
 An edit shows on the plan as soon as it is saved; a passage also marks the wall pieces it will remove (light bands over the walls). With the plan toolbar's auto button on (default, remembered per browser), the pedestrian model is prepared again about a second after drawing stops, and the authoritative model replaces the preview when that run finishes. Edits made during a run queue one more run. With it off, the stale banner asks for the run as before.
 
+## Engineering editing workflow
+
+Open a finding from the review dock and verify the source geometry and current pedestrian preview. Choose the correction for the affected scope, preview it, and record an operator name, rationale, and evidence reference. The workbench stores the exact approved payload and source fingerprints. Regenerate, then review the application outcome, diagnostic status, and change report. Use guarded undo or redo to replay an explicit correction against current evidence. A stale edit remains recorded for review and has no geometry effect.
+
 ## Engineering stair endpoint bindings
 
 An endpoint review identifies the IFC flight and its lower or upper end. The inspector lists nearby receiving surfaces, their contact and elevation evidence, and reasons for rejecting a surface. Confirmation binds one surface component, its geometry evidence, and any approved walkable edit revision it depends on. The converter applies the binding before resolving corridors and checks the saved result against the same receiving component in the regenerated connectivity graph.
@@ -56,7 +60,7 @@ Corridor sets use ordered lateral intervals in metres across the source flight. 
 
 A railing projection clip applies to one railing and one stable level. The mask is bounded by the exported footprint and can remove only portions proven to lie outside the buffered source mesh projection. Rail coverage and continuations outside that mask are preserved. Physical railing diagnostics use the original source mesh inventory even if a clip removes every exported piece.
 
-Regeneration compares findings against the previous generation. The impact report identifies intended outcomes, other findings that cleared, new findings, and edits that became stale. A comparison involving other input changes is labeled accordingly. Editing or removing an approved walkable area requires reviewing the current list of dependent endpoint bindings.
+Regeneration compares findings against the previous comparable generation. The impact report identifies intended outcomes, other findings that cleared, new findings, and edits that became stale. Reports involving legacy edits, selections, or a registered IFC revision record observed changes. Dependencies require acknowledgment before changing or removing an approved walkable area or removing a bound stair endpoint. Dependent edits stay in the project and become inactive if their evidence changes.
 
 Isolated areas on the same source slab use a canonical spatial witness in their issue identity. An exact duplicate or an ambiguous level binding remains inactive. Earlier area edits retain their evidence checks.
 
@@ -67,3 +71,16 @@ A5.4 stores schema `0.7` in `project_state.a5.json`. On first open it migrates a
 Stop both versions and back up the entire runtime directory before downgrading. Run pinned A4 with a separate `VBB_RUNTIME_DIR` and reopen the original IFC or a known pre-A5 snapshot there. A4 uses `project_state.json` and does not enforce a forward schema check. Keep `project_state.a5.json` and its IFC and generation files together for A5 recovery. Downgrade provides no transfer of A5 engineering decisions, so review and re-enter any required decisions in A4. To resume A5, point A5 back at the preserved runtime.
 
 R2 remains a conservative fingerprint policy. A source or dependency change can require an engineer to review and confirm the binding again.
+
+### Engineering limits
+
+- The Geometry Engine v0.3 and the installed-Viswalk export adapter enforce representable geometry. The reviewed contract supplies no pedestrian capacity threshold. The inspector reports geometric corridor width in metres. Capacity and any applicable design requirement need separate engineering review.
+- The walking-band checks compare included model geometry against the existing clearance band. Intersections with another included source stair mesh are checked against the receiving flight's inclined plane. The check is limited by available geometry and the simplified walking surface.
+- A confirmed obstruction in an automatic corridor stays in the initialization checks while the original automatic output remains available for review. A current, valid Engine result can still permit draft export. Readback and simulation verification remain separate.
+
+### YL-18 acceptance after independent closure
+
+1. Archive the A5 runtime and pin the reviewed commit and the YL-18 IFC hash. Run the initial conversion without engineering edits. Compare the landing ledger, source-to-output mapping, and physical findings with the accepted A4 reference.
+2. Review the baseline of 46 preserved landings, 57 source flights, 59 stair objects, 9 supported endpoint corrections, 7 unresolved source endpoints, and 3 physical railing conflicts. Explain every difference with current model evidence. Record draft export eligibility, initialization blockers, and simulation verification separately.
+3. Use the workbench for supported corrections. Verify regeneration, persistence, and undo/redo against the current generation. Keep findings open where the available evidence cannot support a correction.
+4. Attach the final checklist, manifest, and applicable Engine and readback results to the acceptance record. Record the qualified Viswalk environment and verify initialization and simulation only through their respective checks.

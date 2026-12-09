@@ -32,6 +32,12 @@ def _findings(info):
                     rows[digest(["stairs_not_linked", guid, end])] = {
                         "kind": "stairs_not_linked", "source_ids": [guid], "end": end,
                     }
+    for item in info.get("physical_corridor_obstructions", []):
+        if guid := item.get("flight_global_id"):
+            for source in item["sources"]:
+                rows[digest(["physical_corridor_obstruction", guid, source["kind"], source["source_id"]])] = {
+                    "kind": "physical_corridor_obstruction", "source_ids": [guid, source["source_id"]],
+                }
     return rows
 
 

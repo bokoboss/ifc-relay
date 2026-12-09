@@ -90,9 +90,8 @@ def _corridor_clearance(flight, frame, bounds, bands):
     start_z, end_z = elevations
     span = end_z - start_z
     ends = flight["endpoint_support"]
-    if (flight["direction_status"] != "derived_from_geometry" or span <= 0
-            or any(ends[end]["status"] == "unresolved" for end in ("start", "end"))):
-        return [], []
+    if flight["direction_status"] != "derived_from_geometry" or span <= 0:
+        return [], [], []
 
     run = frame.world(box(0, 0, frame.length, frame.width))
     slope = span / frame.length
@@ -100,40 +99,50 @@ def _corridor_clearance(flight, frame, bounds, bands):
     def plane(x, y):
         return start_z + slope * ((x-frame.origin[0])*frame.run[0] + (y-frame.origin[1])*frame.run[1])
 
-    blocked = []
+    physical = []
     # Intersect footprints with the portion of the incline where the effective
     # obstacle height overlaps the walking band. Includes project plan edits.
-    barriers = [(base, top, frame.local(shape)) for base, top, _, shape in bands.barriers_in(run)]
-    barriers.extend((slab["bottom_z"], slab["z"], _slab_over_run(slab, flight, frame, elevations))
+    barriers = [(base, top, source, kind, frame.local(shape))
+                for base, top, source, kind, shape in bands.barriers_in(run)]
+    barriers.extend((slab["bottom_z"], slab["z"], slab["global_id"], "slab",
+                     _slab_over_run(slab, flight, frame, elevations))
                     for slab in bands.slabs if slab["polygon"].intersects(run))
-    for base, top, shape in barriers:
+    for base, top, source, kind, shape in barriers:
         left = max(0., (base - HEADROOM_CLEAR - start_z) / slope)
         right = min(frame.length, (top - start_z) / slope)
         if right - left > EDGE_NUMERIC_M:
             contact = shape.intersection(box(left, 0, right, frame.width))
             if contact.area > AREA_EPS:
-                blocked.append(contact)
+                physical.append((kind, source, contact))
+    physical.extend(("source_stair_flight", source, frame.local(contact))
+                    for source, contact in bands.stair_obstructions(run, plane, flight.get("ifc_entity_id")))
+    # Rail findings are already reported independently from source meshes.
+    blocked = [shape for _, _, shape in physical]
     blocked.extend(frame.local(walking_band_projection(rail.triangles, plane, include_face_traces=True))
                    .intersection(box(0, 0, frame.length, frame.width))
                    for rail in bands.rails.values() if rail.bounds.intersects(run))
 
+    approvable = True
     for index, end in enumerate(("start", "end")):
         level, z = levels[index], elevations[index]
-        if abs(z - bands.z[level]) > SURFACE_MATCH_TOLERANCE:
-            return [], []
+        if ends[end]["status"] == "unresolved" or abs(z - bands.z[level]) > SURFACE_MATCH_TOLERANCE:
+            approvable = False
+            continue
         left, right = (-END_OVERLAP, 0) if end == "start" else (frame.length, frame.length + END_OVERLAP)
         probe = frame.world(box(left, 0, right, frame.width))
         floor = bands.floors.get(level, Polygon())
         if ends[end].get("receiving_approach_wkb"):
             floor = floor.intersection(from_wkb(ends[end]["receiving_approach_wkb"]))
         blocked.append(frame.local(probe.difference(floor.buffer(EDGE_NUMERIC_M))))
-        blocked.extend(frame.local(hit) for _, hit in bands.blocking_geometry(
-            level, probe, physical_levels=True, walking_z=z))
+        approach = [(source, frame.local(hit)) for source, hit in bands.blocking_geometry(
+            level, probe, physical_levels=True, walking_z=z, receiver=flight.get("ifc_entity_id"))]
+        blocked.extend(part for _, part in approach)
+        physical.extend(("approach_obstruction", source, part) for source, part in approach if part.area > AREA_EPS)
     geometry = unary_union([part for part in blocked if not part.is_empty])
     from railing_diagnostics import _components
     forbidden = [(part.bounds[1] - EDGE_NUMERIC_M, part.bounds[3] + EDGE_NUMERIC_M)
                  for part in _components(geometry)]
-    return _clear_bands(bounds, forbidden), geometry_signature(geometry)
+    return _clear_bands(bounds, forbidden) if approvable else [], geometry_signature(geometry), physical
 
 
 class GeometryCorrections:
@@ -142,6 +151,7 @@ class GeometryCorrections:
         self.outcomes = {}
         self.corridor_issues = []
         self.barrier_issues = []
+        self.physical_obstructions = []
         self.evidence = evidence
         self.source_sha256 = source_sha256
         for edit in edits:
@@ -168,10 +178,9 @@ class GeometryCorrections:
 
     def corridor(self, flight, frame, interval, bands, automatic, unique):
         guid = flight.get("ifc_global_id")
-        if not guid:
-            return None
         refs = [self.evidence.stable_level_ref(flight[f"{end}_level"]) for end in ("start", "end")]
-        clear, obstructions = _corridor_clearance(flight, frame, interval, bands) if all(refs) and unique else ([], [])
+        clear, obstructions, physical = _corridor_clearance(flight, frame, interval, bands)
+        can_bind = bool(guid and all(refs) and unique)
         target = {"flight_global_id": guid}
         endpoint_evidence = [
             [self.evidence.fingerprint(flight[f"{end}_level"], {"role": end}),
@@ -179,7 +188,7 @@ class GeometryCorrections:
              flight["endpoint_support"][end].get("engineering_edit_uid"),
              flight["endpoint_support"][end].get("engineering_edit_revision")]
             for end in ("start", "end")
-        ] if all(refs) and unique else []
+        ] if can_bind else []
         current = automatic or [list(interval)]
         issue = {
             "id": digest(["corridor_set", guid]), "kind": "corridor_set", "guid": guid, "target": target,
@@ -189,18 +198,34 @@ class GeometryCorrections:
             "endpoint_dependencies": [uid for end in ("start", "end")
                                       if (uid := flight["endpoint_support"][end].get("engineering_edit_uid"))],
             "automatic_intervals_m": current, "effective_intervals_m": current,
-            "editable": bool(clear),
+            "editable": bool(clear) and can_bind,
             "target_fingerprint": digest([target, refs, endpoint_evidence, flight["bottom_edge"], flight["top_edge"],
                                           flight.get("steps"), interval, clear, obstructions]),
         }
         issue["finding_open"] = bool(corridor_problem({"intervals_m": current}, issue))
-        self.corridor_issues.append(issue)
-        edit = self._proven_edit(issue, corridor_problem)
+        if guid:
+            self.corridor_issues.append(issue)
+        edit = self._proven_edit(issue, corridor_problem) if can_bind else None
         if edit is not None:
             issue["effective_intervals_m"] = edit["payload"]["intervals_m"]
             issue["finding_open"] = False
             self.outcomes[edit["uid"]].update(state="applied", issue_state="open", level_key=flight["start_level"],
                                                detail="Corridors emitted within the verified clearance.")
+        intervals = issue["effective_intervals_m"]
+        issue["measured_widths_m"] = [round(hi - lo, 5) for lo, hi in intervals]
+        occupied = unary_union([box(-END_OVERLAP, lo, frame.length + END_OVERLAP, hi).buffer(-EXPORT_GRID_M)
+                                for lo, hi in intervals])
+        sources = defaultdict(list)
+        for kind, source, shape in physical:
+            overlap = shape.intersection(occupied)
+            if overlap.area > AREA_EPS:
+                sources[kind, source].append(overlap)
+        if sources:
+            self.physical_obstructions.append({
+                "flight_global_id": guid, "flight_entity_id": flight.get("ifc_entity_id"),
+                "sources": [{"kind": kind, "source_id": source, "overlap_m2": unary_union(parts).area}
+                            for (kind, source), parts in sorted(sources.items(), key=lambda entry: str(entry[0]))],
+            })
         return edit
 
     def clip_railings(self, obstacles, meshes):

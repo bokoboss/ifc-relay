@@ -119,6 +119,16 @@ function renderGeometryInspector(panel, issue) {
     const automatic = document.createElement('p');
     automatic.textContent = `ช่วงอัตโนมัติ ${issue.automatic_intervals_m.map(([a,b]) => `${a.toFixed(3)}–${b.toFixed(3)}`).join(' · ')} ม.`;
     panel.append(automatic);
+    if (issue.measured_widths_m?.length) {
+      const widths = document.createElement('p');
+      widths.textContent = `ความกว้างรูปทรง ${issue.measured_widths_m.map(width => width.toFixed(3)).join(' · ')} ม. · ต้องตรวจความจุแยกต่างหาก`;
+      panel.append(widths);
+    }
+    if (issue.physical_sources?.length) {
+      const blockers = document.createElement('p');
+      blockers.textContent = `สิ่งกีดขวางจริง ${issue.physical_sources.map(source => source.source_id || source.kind).join(' · ')}`;
+      panel.append(blockers);
+    }
   }
   if (saved) {
     const result = document.createElement('p');
