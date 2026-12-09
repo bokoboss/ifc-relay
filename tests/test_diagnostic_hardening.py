@@ -69,13 +69,14 @@ def test_connectivity_diagnostic_receives_the_models_own_defaults(tmp_path, monk
     captured = {}
     real = connectivity_service.analyze_connectivity
 
-    def spy(model):
+    def spy(model, **kwargs):
         captured.update(model)
-        return real(model)
+        return real(model, **kwargs)
 
     monkeypatch.setattr(connectivity_service, "analyze_connectivity", spy)
     sem = semantic_for(_building(tmp_path))
     assert captured["defaults"] == sem["defaults"] and sem["defaults"]["obstacle_height"] == 1.2
+    assert "error" not in sem["ifc_semantic"]["connectivity"]
 
 
 def test_a_failing_railing_diagnostic_does_not_stop_preparation_and_is_reported(tmp_path, monkeypatch):
