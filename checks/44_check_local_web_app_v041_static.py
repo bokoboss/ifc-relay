@@ -35,7 +35,7 @@ add("storey selector", 'id="geometryStoreySelect"' in html)
 add("browser sends geometry request JSON", 'geometryRequestFromControls' in js)
 add("semantic uses source slab metric", 'semanticSourceSlabs' in js)
 add("3D viewer supports append", 'const append = !!options.append' in app3d)
-add("Three loader cache-bust v041", "app3d.js?v=041" in js)
+add("Three loader cache-bust v043", "app3d.js?v=043" in js)
 
 print("Local Web App v0.4.1 Static QA")
 print("=" * 68)
