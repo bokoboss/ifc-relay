@@ -46,3 +46,15 @@ Compare equal scope on the same IFC against manual preparation and, if licensed,
 ## Boundaries
 
 No new solver, arbitrary global geometry tolerance changes, cloud upload, multi-IFC or CAD expansion. R2 and Issue #18 remain deferred unless proven dependencies. Linux CI cannot exercise licensed Windows COM. Do not merge before the qualified scope and review are recorded.
+
+## A6.3 — local diagnostic collection (first increment)
+
+After building with A6, use the unmodified INPX, its build manifest and its validation report. Save a fresh Viswalk initialization log; select it explicitly. From the repository root, for example (replace filenames with the actual local paths):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\a6_diagnostics.py --manifest model_build_manifest.json --inpx model_viswalk.inpx --validation model_validation_v04.json --log model_viswalk.err --observed-initialization failed --output model_a6_diagnostics.json
+```
+
+Use a new output filename for each run; repeat --log for additional suffixed logs. The report checks INPX/validation hashes and actual COM target consistency, and maps parsed log messages to source objects with the existing parser. Unknown lines remain visible. Each finding starts unclassified and requires review; use the A6.2 categories above when investigating. The parser currently understands selected English messages; unsupported languages/formats remain unknown. UTF-8 and BOM-marked UTF-16 are auto-detected; use --encoding for a known legacy encoding.
+
+This is a local CLI increment, not yet an in-app import or automatic feedback loop. An operator must prove the selected logs were captured from the intended initialization run: matching file stems and SHA-256 do not establish log origin, timestamp freshness, or actual service pack. Even a log with no findings and a reported pass never promotes qualification. Keep the report private; it may contain names, source identifiers, raw diagnostic messages and geometry references.
