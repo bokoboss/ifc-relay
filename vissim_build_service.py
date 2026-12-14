@@ -299,6 +299,15 @@ def build_failure_message(returncode: int, log_path: Path, stdout: str, stderr: 
         f'--- error ---\n{err or "(no error text; see log)"}'
     )
 
+class AdapterVerificationError(RuntimeError):
+    """A saved network failed the adapter's post-build checks."""
+
+    def __init__(self, message: str, output: Path, validation: dict[str, Any]):
+        super().__init__(message)
+        self.output = output
+        self.validation = validation
+
+
 def build_vissim_model(
     app_dir: Path,
     project_root: Path,
@@ -345,8 +354,19 @@ def build_vissim_model(
         log_path.write_text(log_text, encoding='utf-8')
 
         if process.returncode != 0:
-            raise RuntimeError(build_failure_message(process.returncode, log_path,
-                                                     process.stdout or '', process.stderr or ''))
+            message = build_failure_message(process.returncode, log_path,
+                                            process.stdout or '', process.stderr or '')
+            if output_path.is_file() and validation_path.is_file():
+                try:
+                    evidence = json.loads(validation_path.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    evidence = None
+                if isinstance(evidence, dict) and any(
+                    isinstance(evidence.get(key), dict) and evidence[key].get('passed') is False
+                    for key in ('saved_topology', 'readback')
+                ):
+                    raise AdapterVerificationError(message, output_path, evidence)
+            raise RuntimeError(message)
         if not output_path.exists():
             raise RuntimeError(f'Build completed without .inpx output. Log: {log_path}')
         if not validation_path.exists():

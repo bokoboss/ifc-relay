@@ -22,18 +22,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 APP_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
+from a6_diagnostics import file_sha256  # noqa: E402
 
 
 def semantic_for_verification(out_dir: Path) -> Path:
@@ -65,39 +68,88 @@ def semantic_for_ifc(ifc: Path, out_dir: Path) -> Path:
 
 
 def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> dict[str, Any]:
-    """Build with exactly ``prog_id``, reopen, read back, compare."""
-    from vissim_build_service import build_vissim_model, validate_engine_input
+    """Build and read back one explicit COM target; never assess movement."""
+    from vissim_build_service import AdapterVerificationError, build_vissim_model, validate_engine_input
     from vissim_readback import compare, read_network
 
-    row: dict[str, Any] = {"prog_id": prog_id, "model": label}
-    os.environ["VBB_VISSIM_PROGID"] = prog_id          # explicit choice: the only candidate, no fallback
+    stages = dict.fromkeys(("geometry", "build", "adapter_verification", "readback"), "not_run")
+    row: dict[str, Any] = {
+        "prog_id": prog_id, "model": label, "scope": "build_readback_only",
+        "stages": stages, "installed_service_pack": None,
+        "gui_opening": "not_run", "initialization": "not_run", "movement": "not_run",
+    }
+    previous = os.environ.get("VBB_VISSIM_PROGID")
+    os.environ["VBB_VISSIM_PROGID"] = prog_id
+    stage = "geometry"
     try:
+        row["semantic_sha256"] = file_sha256(semantic_path)
         validation = validate_engine_input(APP_DIR, root, semantic_path)
         row["engine_errors"] = (validation.get("severity_counts") or {}).get("error", 0)
         if not validation.get("build_allowed"):
-            row.update(status="FAIL", detail="Geometry Engine does not allow the build")
+            stages[stage] = "fail"
+            row.update(status="FAIL", failure_stage=stage, detail="Geometry Engine does not allow the build")
             return row
-        started = time.time()
-        result = build_vissim_model(APP_DIR, root, semantic_path, f"qualify_{label}.ifc")
-        row["build_sec"] = round(time.time() - started, 1)
+        stages[stage] = "pass"
+
+        stage = "build"
+        started = time.monotonic()
+        try:
+            result = build_vissim_model(APP_DIR, root, semantic_path, f"qualify_{label}.ifc")
+        except AdapterVerificationError as exc:
+            result = {"output_path": str(exc.output), "validation": exc.validation}
+            row["adapter_error"] = str(exc)
+        row["build_sec"] = round(time.monotonic() - started, 1)
         row["output_path"] = result["output_path"]
+        output = Path(result["output_path"])
+        row["output_inpx_sha256"] = file_sha256(output)
+        stages[stage] = "pass"
+
+        stage = "adapter_verification"
+        build_validation = result.get("validation") or {}
+        row["adapter_checks"] = {key: build_validation[key] for key in ("saved_topology", "readback")
+                                 if key in build_validation}
+        provenance = build_validation.get("vissim_build") or {}
+        row["actual_prog_id"] = provenance.get("actual_prog_id")
+        if row["actual_prog_id"] != prog_id:
+            raise ValueError("Actual adapter COM target does not match the requested target")
+        if (build_validation.get("saved_topology") or {}).get("passed") is not True:
+            raise ValueError("Saved topology is not verified")
+        if (build_validation.get("readback") or {}).get("passed") is not True:
+            raise ValueError("Adapter COM readback is not verified")
+        if file_sha256(semantic_path) != row["semantic_sha256"]:
+            raise ValueError("Semantic input changed during qualification")
+        stages[stage] = "pass"
+
+        stage = "readback"
         engine_report = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))
-        started = time.time()
-        readback = read_network(prog_id, result["output_path"])
-        row["readback_sec"] = round(time.time() - started, 1)
+        started = time.monotonic()
+        readback = read_network(prog_id, str(output))
+        row["readback_sec"] = round(time.monotonic() - started, 1)
         row["readback"] = readback
         check = compare(engine_report, readback)
         row["counts"] = check["counts"]
         row["findings"] = check["findings"]
+        if file_sha256(output) != row["output_inpx_sha256"]:
+            raise ValueError("INPX changed during qualification readback")
         fails = [f for f in check["findings"] if f["severity"] == "fail"]
+        stages[stage] = "pass" if check["passed"] else "fail"
         row["status"] = "PASS" if check["passed"] else "FAIL"
+        if fails:
+            row["failure_stage"] = stage
         row["detail"] = (f"{len(fails)} difference(s) after reopening" if fails
                          else "reopened file matches the engine report")
-    except Exception as exc:  # noqa: BLE001 - one release failing must not stop the others
-        row.update(status="FAIL", detail=f"{type(exc).__name__}: {str(exc)[-500:]}",
+    except Exception as exc:  # keep one target failure isolated
+        stages[stage] = "fail"
+        error = row.get("adapter_error", str(exc))
+        codes = sorted(set(re.findall(r"(?<!\d)-214[0-9]{7}(?!\d)", error)))
+        row.update(status="FAIL", failure_stage=stage, exception_type=type(exc).__name__,
+                   observed_hresult=codes, detail=f"{type(exc).__name__}: {error[-500:]}",
                    traceback=traceback.format_exc()[-4000:])
     finally:
-        os.environ.pop("VBB_VISSIM_PROGID", None)
+        if previous is None:
+            os.environ.pop("VBB_VISSIM_PROGID", None)
+        else:
+            os.environ["VBB_VISSIM_PROGID"] = previous
     return row
 
 
@@ -128,8 +180,9 @@ def write_report(out_dir: Path, rows: list[dict[str, Any]], cross: list[dict[str
         if fails or extra:
             lines += [f"### {r['prog_id']} · {r['model']}", ""]
             for f in fails[:40]:
-                what = f"{f['field']}: expected {f['expected']}, file has {f['actual']}" if f["kind"] == "mismatch" else "missing"
-                lines.append(f"- {f['collection']} {f['key']}: {what}")
+                what = (f"{f.get('field')}: expected {f.get('expected')}, file has {f.get('actual')}"
+                        if f.get("kind") == "mismatch" else f.get("detail", f.get("kind", "unknown")))
+                lines.append(f"- {f.get('collection', 'network')} {f.get('key', '-')}: {what}")
             if len(fails) > 40:
                 lines.append(f"- ... {len(fails) - 40} more (report.json)")
             if extra:
@@ -145,11 +198,12 @@ def write_report(out_dir: Path, rows: list[dict[str, Any]], cross: list[dict[str
     lines += ["## Output files", ""]
     for r in rows:
         lines.append(f"- {r['prog_id']} · {r['model']}: {where(r.get('output_path'))}")
-    lines += ["", "A PASS means the reopened file holds what the engine built. It does not replace an engineer's "
-              "look at the model in Viswalk (stair directions, routes, simulation).", ""]
+    lines += ["", "A PASS means build and readback checks passed; GUI opening, initialization and "
+              "pedestrian movement were not assessed. Service Pack is not inferred from the COM target.",
+              "Reports are local; --redact does not guarantee all free-text diagnostics are anonymized.", ""]
     md = out_dir / "report.md"
     md.write_text("\n".join(lines), encoding="utf-8")
-    slim = [{k: v for k, v in r.items() if k not in ("readback",) and not (redact and k == "output_path")} for r in rows]
+    slim = [{k: v for k, v in r.items() if k not in ("readback",) and not (redact and k in ("output_path", "adapter_error"))} for r in rows]
     (out_dir / "report.json").write_text(json.dumps({"meta": meta, "runs": slim, "cross_release": cross},
                                                     indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     return md
@@ -161,7 +215,7 @@ def main() -> int:
     from vissim_readback import same_network
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--release", action="append", type=int,
+    parser.add_argument("--release", action="append", type=int, choices=(2025, 2026),
                         help="Vissim release to qualify (repeatable); default: every registered one")
     parser.add_argument("--ifc", help="also build and check this real IFC (stairs included)")
     parser.add_argument("--redact", action="store_true", help="leave the IFC name and folder paths out of the report")
@@ -171,8 +225,8 @@ def main() -> int:
     root = project_root()
     registered = registered_releases()
     releases = args.release or registered
-    out_dir = root / "output" / f"qualify_{datetime.now():%Y%m%d_%H%M%S}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = root / "output" / f"qualify_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:8]}"
+    out_dir.mkdir(parents=True, exist_ok=False)
     print("IFC Relay - Vissim release qualification")
     print("=" * 64)
     problems = []
@@ -205,14 +259,16 @@ def main() -> int:
 
     cross = []
     for label, _ in models:
-        done = [r for r in rows if r["model"] == label and r.get("readback")]
+        done = [r for r in rows if r["model"] == label and r["status"] == "PASS" and r.get("readback")]
         for a, b in zip(done, done[1:]):
             cross.append({"model": label, "a": a["prog_id"], "b": b["prog_id"],
                           "diffs": same_network(a["readback"], b["readback"])})
 
     meta = {"run": f"{datetime.now():%Y-%m-%d %H:%M}", "app_version": APP_VERSION,
             "registered": [f"Vissim.Vissim.{r}" for r in registered],
-            "qualified": [f"Vissim.Vissim.{r}" for r in releases]}
+            "requested": [f"Vissim.Vissim.{r}" for r in releases],
+            "scope": "build_readback_only", "base_network_sha256": file_sha256(root / BASE_NETWORK_FILE),
+            "engine_sha256": file_sha256(engine_path())}
     md = write_report(out_dir, rows, cross, meta, args.redact)
     failed = any(r["status"] != "PASS" for r in rows) or any(c["diffs"] for c in cross)
     print("=" * 64)

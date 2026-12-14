@@ -140,6 +140,16 @@ openBuildFolderBtn.addEventListener('click', async () => {
 
 // Which installed Vissim builds the file (engine menu). "อัตโนมัติ" = newest,
 // falling back to the next release if that one will not start.
+function vissimQualificationText(reference) {
+  if (reference?.draft_export === 'qualified') {
+    return `A6: ${reference.release} ${reference.service_pack} ส่งออกได้ ${reference.draft_models} โมเดล เริ่มจำลองได้ ${reference.initialized_models} โมเดล คนเดินถึงปลายทาง ${reference.ambulatory_routes} เส้นทางในสำเนาทดสอบ (ไม่ทราบ SP ที่ติดตั้ง)`;
+  }
+  if (reference?.com_startup === 'failed') {
+    return `A6: ${reference.release} ${reference.service_pack} เปิด COM ไม่สำเร็จ (ไม่ทราบ SP ที่ติดตั้ง)`;
+  }
+  return 'ยังไม่มีผลทดสอบ A6 สำหรับรุ่นที่เลือก';
+}
+
 async function renderVissimChoice() {
   const row = document.getElementById('vissimChoiceRow');
   const select = document.getElementById('vissimChoice');
@@ -159,18 +169,20 @@ async function renderVissimChoice() {
   }
   select.value = info.choice ? String(info.choice) : '';
   select.disabled = !!info.fixed_by_environment;
-  select.title = info.fixed_by_environment ? 'กำหนดด้วย VBB_VISSIM_PROGID ตอนเปิดแอป' : '';
+  select.title = [info.fixed_by_environment ? 'กำหนดด้วย VBB_VISSIM_PROGID ตอนเปิดแอป' : '',
+    vissimQualificationText(info.vissim_reference_qualification)].filter(Boolean).join(' · ');
 }
 
 document.getElementById('vissimChoice').addEventListener('change', async event => {
   const value = event.target.value;
   try {
-    await api('/api/vissim', {
+    const info = await api('/api/vissim', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ release: value ? Number(value) : null }),
     });
-    setMessage(value ? `สร้างไฟล์ด้วย Vissim ${value}` : 'สร้างไฟล์ด้วย Vissim รุ่นใหม่สุดที่ติดตั้ง (ถ้าเปิดไม่ได้จะลองรุ่นถัดไป)');
+    await renderVissimChoice();
+    setMessage(value ? `เลือก Vissim ${value} · ${vissimQualificationText(info.vissim_reference_qualification)}` : 'เลือก Vissim รุ่นใหม่สุดที่ติดตั้ง (ถ้าเปิดไม่ได้จะลองรุ่นถัดไป)');
   } catch (error) {
     setMessage(`เปลี่ยนรุ่น Vissim ไม่สำเร็จ: ${error.message}`);
     renderVissimChoice();
@@ -191,7 +203,7 @@ async function restoreState() {
     document.getElementById('versionText').textContent = health.app_version
       ? `แอป v${health.app_version} · Semantic schema ${health.semantic_schema_version} · ${health.engine_contract} · ` +
         (health.vissim_prog_id
-          ? `Vissim ที่จะใช้: ${health.vissim_prog_id}${health.vissim_release_tested === false ? ' (รุ่นนี้ยังไม่ได้ทดสอบ build จริง)' : ''}`
+          ? `Vissim ที่เลือก: ${health.vissim_prog_id} · ${vissimQualificationText(health.vissim_reference_qualification)}`
           : 'ไม่พบ Vissim ในเครื่อง (ยังตรวจและเตรียมโมเดลได้)')
       : '';
     if (health.app_version) document.getElementById('appVersionText').textContent = `v${health.app_version}`;

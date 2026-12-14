@@ -11,9 +11,9 @@ from connectivity_service import HEADROOM_CLEAR, _footprint, _number
 from ifc_vertical_service import END_OVERLAP, SURFACE_MATCH_TOLERANCE
 from railing_diagnostics import _components
 from stair_endpoints import CORRECTION_REASON, MIN_EDGE_CONTACT, propose_upper_end
-from stair_geometry import (AREA_EPS, EDGE_NUMERIC_M, StairFrame, mesh_triangles,
+from stair_geometry import (AREA_EPS, EDGE_NUMERIC_M, EXPORT_GRID_M, StairFrame, mesh_triangles,
                             walkable_floors, walking_band_projection)
-from stair_railings import corridor_layout, export_rail_continuations, rail_sources
+from stair_railings import IMPLICIT_STAIR_SIDE_M, corridor_layout, export_rail_continuations, rail_sources
 
 
 class WalkingBands:
@@ -152,6 +152,53 @@ def _corridor_piece(flight, frame, bounds, index, total, reason, rail_ids):
     return piece
 
 
+def _landing_corridor(flight, rails, floors):
+    """Fit a rectangular export corridor between retained landing side rails.
+
+    Only the generated end strip may hit a rail, within one serialization
+    grid cell of the source edge. Never infer support from the extension.
+    """
+    if (flight["type"] != "stairway" or flight.get("direction_status") != "derived_from_geometry"
+            or "corridor_index" in flight or not isinstance(flight.get("end_overlap"), dict)):
+        return flight
+    frame = StairFrame.from_flight(flight)
+    lo, hi = 0., frame.width
+    ids = set()
+    for side, label in (("start", "bottom"), ("end", "top")):
+        level = flight[side + "_level"]
+        depth = flight["end_overlap"][label]
+        if not depth or not rails.get(level):
+            continue
+        start = side == "start"
+        left, right = (-depth, 0.) if start else (frame.length, frame.length + depth)
+        strip = box(left, 0., right, frame.width)
+        for rail, shape in rails[level]:
+            local = frame.local(shape)
+            hit = local.intersection(strip)
+            if hit.area <= AREA_EPS:
+                continue
+            # A real intrusion into the flight, interior divider or unsupported
+            # approach requires review. Do not mask it by narrowing the stair.
+            core = box(EXPORT_GRID_M, 0., frame.length - EXPORT_GRID_M, frame.width)
+            if (local.intersection(core).area > AREA_EPS
+                    or flight["endpoint_support"][side]["status"] == "unresolved"
+                    or flight[side + "_z_offset"] != 0
+                    or level not in floors
+                    or not floors[level].buffer(EXPORT_GRID_M).covers(frame.world(strip))):
+                return flight
+            _, a, _, b = hit.bounds
+            if a <= EXPORT_GRID_M and b <= IMPLICIT_STAIR_SIDE_M:
+                lo = max(lo, b)
+            elif frame.width - b <= EXPORT_GRID_M and frame.width - a <= IMPLICIT_STAIR_SIDE_M:
+                hi = min(hi, a)
+            else:
+                return flight
+            ids.add(rail["ifc_entity_id"])
+    if not ids or hi - lo <= 2 * IMPLICIT_STAIR_SIDE_M:
+        return flight
+    return _corridor_piece(flight, frame, (lo, hi), 1, 1, "landing_side_rails", sorted(ids))
+
+
 def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindings=None, geometry_corrections=None):
     """Evaluate each flight and retain provenance for every output corridor."""
     if not any(flight["type"] == "stairway" for flight in model["vertical_connections"]):
@@ -246,6 +293,13 @@ def refine_stairs(model, source, meshes, supports, unit_scale, *, endpoint_bindi
 
     flights = first + extra
     obstacles = export_rail_continuations(model["obstacles"], bands.rails, substitutions, bands.floors, bands.z)
+    rails = defaultdict(list)
+    for obstacle in obstacles:
+        if (obstacle.get("type") == "IfcRailing" and obstacle.get("railing_role") == "floor_continuation"
+                and obstacle["z_offset"] < HEADROOM_CLEAR and obstacle["height"] + obstacle["z_offset"] > 0):
+            rails[obstacle["level_key"]].append((obstacle, Polygon(obstacle["polygon"])))
+    if rails:
+        flights = [_landing_corridor(f, rails, bands.floors) for f in flights]
     return flights, obstacles
 
 
