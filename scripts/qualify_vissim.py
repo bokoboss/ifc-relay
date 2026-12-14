@@ -69,7 +69,7 @@ def semantic_for_ifc(ifc: Path, out_dir: Path) -> Path:
 
 def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> dict[str, Any]:
     """Build and read back one explicit COM target; never assess movement."""
-    from vissim_build_service import build_vissim_model, validate_engine_input
+    from vissim_build_service import AdapterVerificationError, build_vissim_model, validate_engine_input
     from vissim_readback import compare, read_network
 
     stages = dict.fromkeys(("geometry", "build", "adapter_verification", "readback"), "not_run")
@@ -93,7 +93,11 @@ def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> di
 
         stage = "build"
         started = time.monotonic()
-        result = build_vissim_model(APP_DIR, root, semantic_path, f"qualify_{label}.ifc")
+        try:
+            result = build_vissim_model(APP_DIR, root, semantic_path, f"qualify_{label}.ifc")
+        except AdapterVerificationError as exc:
+            result = {"output_path": str(exc.output), "validation": exc.validation}
+            row["adapter_error"] = str(exc)
         row["build_sec"] = round(time.monotonic() - started, 1)
         row["output_path"] = result["output_path"]
         output = Path(result["output_path"])
@@ -102,6 +106,8 @@ def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> di
 
         stage = "adapter_verification"
         build_validation = result.get("validation") or {}
+        row["adapter_checks"] = {key: build_validation[key] for key in ("saved_topology", "readback")
+                                 if key in build_validation}
         provenance = build_validation.get("vissim_build") or {}
         row["actual_prog_id"] = provenance.get("actual_prog_id")
         if row["actual_prog_id"] != prog_id:
@@ -134,7 +140,7 @@ def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> di
                          else "reopened file matches the engine report")
     except Exception as exc:  # keep one target failure isolated
         stages[stage] = "fail"
-        error = str(exc)
+        error = row.get("adapter_error", str(exc))
         codes = sorted(set(re.findall(r"(?<!\d)-214[0-9]{7}(?!\d)", error)))
         row.update(status="FAIL", failure_stage=stage, exception_type=type(exc).__name__,
                    observed_hresult=codes, detail=f"{type(exc).__name__}: {error[-500:]}",
@@ -197,7 +203,7 @@ def write_report(out_dir: Path, rows: list[dict[str, Any]], cross: list[dict[str
               "Reports are local; --redact does not guarantee all free-text diagnostics are anonymized.", ""]
     md = out_dir / "report.md"
     md.write_text("\n".join(lines), encoding="utf-8")
-    slim = [{k: v for k, v in r.items() if k not in ("readback",) and not (redact and k == "output_path")} for r in rows]
+    slim = [{k: v for k, v in r.items() if k not in ("readback",) and not (redact and k in ("output_path", "adapter_error"))} for r in rows]
     (out_dir / "report.json").write_text(json.dumps({"meta": meta, "runs": slim, "cross_release": cross},
                                                     indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     return md

@@ -145,3 +145,34 @@ def test_qualification_rejects_mismatched_target_and_failed_adapter_readback(tmp
         assert row["status"] == "FAIL" and row["failure_stage"] == "adapter_verification"
         assert row["stages"]["readback"] == "not_run"
         assert row["initialization"] == "not_run"
+
+
+def test_nonzero_adapter_exit_preserves_saved_verification(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import qualify_vissim
+    import vissim_build_service as service
+
+    sem = tmp_path / "sem.json"
+    sem.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(service, "validate_engine_input", lambda *a: {"build_allowed": True})
+    monkeypatch.setattr(service, "build_failure_message", lambda *a: "adapter failed")
+    target = "Vissim.Vissim.2025"
+    checks = {"saved_topology": {"passed": False, "findings": [{"kind": "invalid_polygon"}]}}
+
+    def adapter(app_dir, root, semantic, validation, *, output_path, **kwargs):
+        output_path.write_bytes(b"saved draft")
+        validation.write_text(json.dumps({"vissim_build": {"actual_prog_id": target}, **checks}),
+                              encoding="utf-8")
+        return SimpleNamespace(returncode=1, stdout="", stderr="")
+
+    monkeypatch.setattr(service, "_run_adapter", adapter)
+    row = qualify_vissim.qualify_one(target, "verification", sem, tmp_path)
+    assert row["status"] == "FAIL" and row["failure_stage"] == "adapter_verification"
+    assert row["stages"] == {"geometry": "pass", "build": "pass",
+                             "adapter_verification": "fail", "readback": "not_run"}
+    assert row["adapter_checks"] == checks and row["actual_prog_id"] == target
+    assert Path(row["output_path"]).read_bytes() == b"saved draft"
+    assert row["output_inpx_sha256"] == hashlib.sha256(b"saved draft").hexdigest()
