@@ -1,0 +1,32 @@
+# Phase A7 — Practical engineering workflow
+
+Baseline: [A6 merge 01ed6b8](https://github.com/bokoboss/ifc-relay/commit/01ed6b8784000a24ef19500f3468748c823efdf8), [post-merge CI](https://github.com/bokoboss/ifc-relay/actions/runs/49250215418), [A6 closure](A6_CLOSURE.md).
+
+Goal: use IFC Relay in supervised engineering work, not replace Viswalk or certify arbitrary source geometry. One development branch and draft PR; three batches. A6's qualification scope remains unchanged.
+
+## A7.1 — Engineering workflow (first priority)
+
+Reuse the A6 evidence collector, existing object mapping, gate, 2D/3D picking and Engineering Correction Workbench. Do not create a second parser, automatic repair system or new solver.
+
+- Import fresh user-selected Viswalk .err logs locally in Web and Desktop. Use the shared byte-based collector (no client-supplied filesystem paths); bound file count/size and handle supported encodings explicitly. Keep unknown messages and unmapped records visible.
+- Bind the import/report to the current build manifest, INPX, validation mapping and semantic generation. Check identity again before publishing/storing results. Refuse mismatched/stale uploads; make prior evidence historical after regeneration, edit, new import, rebuild or incompatible converter version. Never silently attach evidence to a newer build. User must establish log freshness/origin.
+- Show severity, affected object/source identity and grouped source endpoints. Offer existing source/semantic focus and Workbench entry points when exact mapping exists; avoid invented bindings. Preserve all A5 correction approval and stale guards.
+- Show model-specific Q1/Q2 and operator observations separately. Reuse existing validation/readback data; visible GUI opening requires evidence. Do not infer Q3/Q4 from validation, readback, absence of errors or a user-selected log alone. Unassessed is distinct from failed. No Q5 claims.
+- Persist a private build-bound report outside tracked/static files; restore it only when identity matches. Clear/hide historical UI selection safely. Provide local export if needed. No raw evidence in GitHub.
+- Test the happy path and rejected mixed artifacts, duplicate/oversized files, unsupported encodings, unknown messages, stale/concurrent generation and reload, XSS-safe text rendering, Web/desktop interactions. Use synthetic fixtures first and one bounded Windows smoke test after CI; reuse A6 evidence, no mass rebuild.
+
+## A7.2 — Project management
+
+Local new/open/switch with isolated project state, source files, edits, evidence, cache and outputs; simple backup/restore. Preserve existing single-project runtime migration and local-only API security. Do not enable switching while jobs may write to the previous project; test stale references, concurrent requests and recovery. No accounts, network sharing, database redesign or cloud.
+
+## A7.3 — Practical release
+
+Pilot the real import→review→build→Viswalk feedback workflow. Profile small and large authorized models before optimizing. Fix demonstrated bottlenecks and release blockers only. Verify web/desktop, install/upgrade, backup/restore and final CI/review. Preserve private evidence. Stop adding features after the qualified internal pilot is usable.
+
+## Boundaries
+
+2025 SP15 is the qualified environment. No 2026 startup work, speculative YL_18 endpoint repairs, wheelchair/evacuation qualification, additional input formats or independent simulation engine. Advanced revision comparison, packaging redesign and major performance work are deferred unless actual use justifies them.
+
+## Initial implementation
+
+`diagnostic_evidence.py` is the shared, read-only evidence collector; `scripts/a6_diagnostics.py` remains the CLI wrapper. The shared collector accepts log names/bytes rather than uploaded paths, keeps the A6 report schema, and does not establish log origin or qualification. The application must enforce the input limits, stale/current identity checks, persistence and UI requirements above. This is not yet a complete A7.1 implementation.

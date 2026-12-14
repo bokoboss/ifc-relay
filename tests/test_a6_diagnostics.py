@@ -139,3 +139,40 @@ def test_missing_ground_groups_by_flight_and_end_without_inventing_sources(artif
         {"source_global_id": "flight", "end": "end", "stair_keys": [11], "finding_indices": [3]},
         {"source_global_id": "other", "end": "start", "stair_keys": [13], "finding_indices": [4]},
     ]
+
+
+
+def test_shared_bytes_collector_matches_cli_without_writing_files(artifacts):
+    from diagnostic_evidence import collect_diagnostics_from_bytes
+
+    manifest, network, validation, log = artifacts
+    expected = collect_diagnostics(manifest, network, validation, [log], observed_initialization="failed")
+    files_before = sorted(p.name for p in log.parent.iterdir())
+    result = collect_diagnostics_from_bytes(
+        manifest, network, validation, [(log.name, log.read_bytes())],
+        observed_initialization="failed",
+    )
+    assert result == expected
+    assert sorted(p.name for p in log.parent.iterdir()) == files_before
+    assert result["qualification"] == "not_assessed"
+
+
+@pytest.mark.parametrize("name", ["../test_viswalk.err", "other.err", "test_viswalk.err.exe",
+                                  r"..\test_viswalk.err"])
+def test_shared_collector_treats_log_name_as_data(artifacts, name):
+    from diagnostic_evidence import collect_diagnostics_from_bytes
+
+    manifest, network, validation, log = artifacts
+    with pytest.raises(ValueError, match="Log name"):
+        collect_diagnostics_from_bytes(manifest, network, validation, [(name, log.read_bytes())])
+
+
+def test_shared_collector_rejects_duplicate_names_case_insensitively(artifacts):
+    from diagnostic_evidence import collect_diagnostics_from_bytes
+
+    manifest, network, validation, log = artifacts
+    raw = log.read_bytes()
+    with pytest.raises(ValueError, match="Duplicate log"):
+        collect_diagnostics_from_bytes(
+            manifest, network, validation, [(log.name, raw), (log.name.upper(), raw)]
+        )
