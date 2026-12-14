@@ -90,7 +90,7 @@ Structural IFC models may contain no doors or other information needed to establ
 
 Large IFC: the 3D view loads at most 12,000 simulation-relevant meshes at once (storey by storey above that). Preparing the pedestrian model runs in a worker process with its own ceiling of 80,000 elements (`VBB_SEMANTIC_MAX_ELEMENTS`).
 
-One copy of the app holds **one project for one engineer** (state in `runtime\`). Changes from several browser tabs are serialized and not lost, a long job never writes its result over a model that changed meanwhile, and only one Vissim build runs at a time; but tabs still share the same project. To work on two projects at once, use two copies of the app folder and start the second on another port (`scripts\start.ps1 -Port 8766`). The server listens on 127.0.0.1 only, answers only requests addressed to this computer and refuses changes sent from other web sites; it has no login, so it must not be exposed to a network.
+Use **More / Manage projects** in Web or Desktop to create, open, switch, back up and restore [local projects](docs/A7_WORKFLOW.md#using-a72). One process owns the library at a time. Browser tabs share the active project. Wait for jobs to finish before switching and reload other tabs afterwards. The server listens on 127.0.0.1 only, answers only requests addressed to this computer and refuses changes sent from other web sites; it has no login, so it must not be exposed to a network.
 
 ## Quick start on Windows (no .exe)
 
@@ -122,7 +122,7 @@ verify_vissim.bat -Ifc "D:\Models\building.ifc" -SkipBuild -StairsReviewOnly  &R
 
 Runs import (read-only, SHA-256 checked before/after) → IFC audit → geometry extraction → pedestrian-model conversion → Geometry Engine validation, and writes `output\ifc_check_<name>_<time>\report.md` and `report.json` with step timings, element counts, converted objects, skipped objects with reasons, all warnings and the engine result (PASS / WARN / FAIL). Passing this check is **not** a Viswalk check. `-Redact` removes the file name, paths and project/site/building/storey names from the report; unredacted intermediate files stay in `_private\`. Example: [`docs/examples/sample_ifc_check_report.md`](docs/examples/sample_ifc_check_report.md).
 
-Lookup order (`project_paths.py`): engine `VBB_GEOMETRY_ENGINE` -> `local\` -> bundled `engine\` -> parent folder; base network and outputs `VBB_PROJECT_ROOT` -> `local\` -> parent folder. `local\` is git-ignored.
+Lookup order (`project_paths.py`): engine `VBB_GEOMETRY_ENGINE` -> `local\` -> bundled `engine\` -> parent folder; base network and CLI assets `VBB_PROJECT_ROOT` -> `local\` -> parent folder. `local\` is git-ignored.
 
 ## Desktop setup
 
@@ -158,7 +158,7 @@ revision_service.py         carry review decisions across IFC revisions
 vissim_build_service.py     validation and build orchestration
 vissim_build_adapter.py     subprocess adapter around the Geometry Engine (COM)
 vissim_readback.py          reopen a built .inpx via COM and compare with the engine report
-state_store.py  project_paths.py  fixture_paths.py
+state_store.py  local_projects.py  project_paths.py  fixture_paths.py
 static/                     browser UI (Three.js runtime downloaded to static/vendor/)
                             app.js core + app-plan / app-model / app-review / app-build.js, app3d.js viewer
 engine/                     bundled Geometry Engine v0.3

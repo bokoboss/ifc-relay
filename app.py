@@ -9,7 +9,7 @@ import sys
 import time
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -35,13 +35,14 @@ from model_jobs import JobFailed
 from ifc_service import ifcopenshell_version
 from revision_service import compare_project_identity, inspect_project_identity, report_messages
 from project_paths import base_network_path, engine_path, project_root
-from project_state_schema import LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME, ProjectStateError
+from project_state_schema import ProjectStateError
+from local_projects import Library, checked
 from state_store import ProjectStateStore, UploadProof, file_sha256, prove_upload
 from vissim_com import describe as vissim_describe
 from version import APP_VERSION, PROJECT_STATE_VERSION, SEMANTIC_CONVERTER_VERSION, versions
 from gate_service import checklist_markdown, evaluate_gate, gate_message_th
 from vissim_build_service import (build_preflight, build_progress, build_vissim_model, progress_finish,
-                                  progress_start, validate_engine_input)
+                                  progress_start, reset_progress, validate_engine_input)
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -49,17 +50,21 @@ PROJECT_ROOT = project_root()
 PROJECT_ROOT.mkdir(parents=True, exist_ok=True)
 STATIC_DIR = APP_DIR / "static"
 RUNTIME_DIR = Path(os.environ.get("VBB_RUNTIME_DIR", APP_DIR / "runtime"))
-UPLOAD_DIR = RUNTIME_DIR / "uploads"
-CACHE_DIR = RUNTIME_DIR / "cache"
-SEMANTIC_DIR = RUNTIME_DIR / "semantic"
+library = Library(RUNTIME_DIR, PROJECT_ROOT)
 
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
-SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
 
-store = ProjectStateStore(RUNTIME_DIR / PROJECT_STATE_FILENAME, legacy_path=RUNTIME_DIR / LEGACY_STATE_FILENAME)
+def project():
+    return library.current()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    with library.owner():
+        yield
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title="IFC Relay",
     version=APP_VERSION,
     description=(
@@ -97,7 +102,7 @@ async def revalidate_static(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/static/") or request.url.path == "/":
         response.headers["Cache-Control"] = "no-cache"
-    if request.url.path == "/api/build/diagnostics":
+    if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -118,13 +123,68 @@ async def local_only(request, call_next):
             return JSONResponse({"detail": "Request from another site refused."}, status_code=403)
     return await call_next(request)
 
+
+class ProjectGuard:
+    """Keep the lease through FileResponse, including the final ASGI send."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        management = scope["path"] == "/api/projects"
+        exclusive = management and request.method == "POST"
+        token = request.headers.get("x-project-session")
+        if request.method == "GET":
+            token = token or request.query_params.get("session")
+        try:
+            with library.lease(token, exclusive=exclusive, catalog=management):
+                await self.app(scope, receive, send)
+                return
+        except (HTTPException, ProjectStateError) as exc:
+            response = JSONResponse({"detail": getattr(exc, "detail", str(exc))}, 409,
+                                    headers={"Cache-Control": "no-store"})
+            await response(scope, receive, send)
+
+
+app.add_middleware(ProjectGuard)
+
+
+class ProjectAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["new", "open", "backup", "restore"]
+    id: str = ""
+    name: str = Field(default="", max_length=80)
+
+
+@app.get("/api/projects")
+def projects():
+    return library.catalog()
+
+
+@app.post("/api/projects")
+def manage_project(command: ProjectAction):
+    if BUILD_LOCK.locked() or SEMANTIC_LOCK.locked():
+        raise HTTPException(409, "Project busy.")
+    try:
+        result = library.change(command.action, command.id, command.name)
+        if command.action != "backup":
+            reset_progress()
+        return result
+    except ProjectStateError:
+        raise
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise HTTPException(409, "Project or backup unavailable or invalid.") from exc
+
+
 def state_transaction(func):
     """Run a short state-changing endpoint as one read-modify-write (F-07)."""
     import functools
 
     @functools.wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with store.lock:
+        with project().store.lock:
             return func(*args, **kwargs)
     return wrapper
 
@@ -194,7 +254,7 @@ def safe_filename(filename: str) -> str:
 
 def current_upload_or_404(state: dict[str, Any] | None = None) -> Path:
     if state is None:
-        state = store.read()
+        state = project().store.read()
     if state.get("recovery_error"):
         raise HTTPException(status_code=409, detail=state["recovery_error"])
     upload = state.get("upload")
@@ -218,9 +278,9 @@ def prove_current_upload(state: dict[str, Any] | None = None) -> UploadProof:
     under the SHA-256 of another. The caller hands the proof to ``reread_state_for``
     after the job so a file changed in between discards the result."""
     if state is None:
-        state = store.read()
+        state = project().store.read()
     path = current_upload_or_404(state)
-    proof = prove_upload({**state["upload"], "path": str(path)}, store.path.parent, proof=True)
+    proof = prove_upload({**state["upload"], "path": str(path)}, project().store.path.parent, proof=True)
     if proof is None or proof.path != path:
         raise HTTPException(status_code=409, detail=UPLOAD_CHANGED_DETAIL)
     return proof
@@ -231,7 +291,7 @@ def prove_current_upload(state: dict[str, Any] | None = None) -> UploadProof:
 # the server process never holds a large IFC, and a job that dies is reported.
 _perf_log = os.environ.get("VBB_PERF_LOG")          # "" turns the log off (tests)
 model_jobs.LOG_PATH = (Path(_perf_log) if _perf_log else None) if _perf_log is not None \
-    else RUNTIME_DIR / "logs" / "performance.jsonl"
+    else lambda: project().root / "logs" / "performance.jsonl"
 
 
 # The 12,000-element guard protects the browser, which receives every mesh.
@@ -259,7 +319,7 @@ def job_error_detail(exc: Exception, what: str) -> str:
 def prune_geometry_cache(keep: Path | None = None) -> None:
     """Drop the least recently used cached geometry beyond CACHE_MAX_MB."""
     try:
-        files = sorted(CACHE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = sorted(project().cache.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         return
     total = 0
@@ -286,7 +346,7 @@ def ifc_cache_path(
     tier_token = "" if tier == "all" else f"_{tier}"
     if extra_guids:
         tier_token += "_x" + hashlib.sha1("|".join(sorted(extra_guids)).encode()).hexdigest()[:8]
-    return CACHE_DIR / f"geo_{sha[:24]}_{EXTRACTOR_VERSION}_{mode_token}_{storey_token}{tier_token}.json"
+    return checked(project().cache, f"geo_{sha[:24]}_{EXTRACTOR_VERSION}_{mode_token}_{storey_token}{tier_token}.json")
 
 
 def ifc_semantic_path(path: Path) -> Path:
@@ -294,7 +354,7 @@ def ifc_semantic_path(path: Path) -> Path:
     one generation can never be recorded for, or hash, a later one - the
     state's semantic path changes and commit_build_status refuses."""
     token = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem)
-    return SEMANTIC_DIR / f"{token}_geometry_v03.{uuid.uuid4().hex[:12]}.json"
+    return project().semantic / f"{token}_geometry_v03.{uuid.uuid4().hex[:12]}.json"
 
 
 SEMANTIC_GENERATIONS_KEPT = 4
@@ -315,7 +375,7 @@ def semantic_download_name(path: Path) -> str:
 
 def current_semantic_path_or_404(state: dict[str, Any] | None = None) -> Path:
     if state is None:
-        state = store.read()
+        state = project().store.read()
     semantic = state.get("semantic") or {}
     path_text = semantic.get("path")
     if not path_text:
@@ -408,21 +468,20 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/project")
 def get_project() -> dict[str, Any]:
-    return store.read()
+    return project().store.read()
 
 
 @app.post("/api/project/reset")
 @state_transaction
 def reset_project() -> dict[str, Any]:
     _clear_pending_import()
-    store.reset()
+    project().store.reset()
     return {"status": "ok", "message": "Local project state reset."}
 
 
 # C3 pending IFC is separate from the committed project state. A second upload
 # supersedes the pending token; a server restart loses tokens but does NOT change
 # the current project. Expired files are removed on the next import/confirmation.
-_PENDING_IMPORT: dict[str, Any] | None = None
 PENDING_IMPORT_TTL_SECONDS = 30 * 60
 # Keep interrupted, long-running uploads safe from cleanup for at least a day;
 # on the next import a staged file with no live token can be garbage-collected.
@@ -430,7 +489,7 @@ PENDING_IMPORT_ORPHAN_GRACE_SECONDS = 24 * 60 * 60
 
 
 def _staging_dir() -> Path:
-    directory = UPLOAD_DIR / ".pending"
+    directory = project().uploads / ".pending"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -441,7 +500,7 @@ def _cleanup_orphan_staging_files() -> None:
     Committed uploads never live in .pending. Fresh uploads could still be in
     progress, so cleanup is intentionally conservative (24h mtime grace).
     """
-    active = str((_PENDING_IMPORT or {}).get("target") or "")
+    active = str((project().pending or {}).get("target") or "")
     older_than = time.time() - PENDING_IMPORT_ORPHAN_GRACE_SECONDS
     for staged in _staging_dir().iterdir():
         if str(staged) == active or not staged.is_file():
@@ -455,7 +514,7 @@ def _cleanup_orphan_staging_files() -> None:
 
 def _promote_pending_upload(source: Path, upload: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
     """Move a verified IFC to the committed upload directory on the same volume."""
-    destination = UPLOAD_DIR / source.name
+    destination = project().uploads / source.name
     if destination.exists():
         raise HTTPException(status_code=409, detail="ชื่อไฟล์ที่รอยืนยันซ้ำกับไฟล์โครงการที่มีอยู่")
     source.replace(destination)
@@ -463,8 +522,7 @@ def _promote_pending_upload(source: Path, upload: dict[str, Any]) -> tuple[Path,
 
 
 def _clear_pending_import() -> None:
-    global _PENDING_IMPORT
-    previous, _PENDING_IMPORT = _PENDING_IMPORT, None
+    previous, project().pending = project().pending, None
     if previous:
         Path(previous["target"]).unlink(missing_ok=True)
 
@@ -520,7 +578,6 @@ async def import_file(
     carry_selection: bool = Form(True),
 ) -> dict[str, Any]:
     """Upload only once. Replacing an open IFC requires a second, explicit action."""
-    global _PENDING_IMPORT
     original = safe_filename(file.filename or "upload")
     if Path(original).suffix.lower() != ".ifc":
         raise HTTPException(status_code=400, detail="รองรับเฉพาะไฟล์ .ifc ในเวอร์ชันนี้")
@@ -552,8 +609,8 @@ async def import_file(
 
     # Parsing IFC metadata is done before the short state lock. If the new IFC
     # is corrupt, the existing project and any previous pending token survive.
-    with store.lock:
-        initial_state = store.read()
+    with project().store.lock:
+        initial_state = project().store.read()
         has_current = bool(initial_state.get("upload"))
     identity = None
     if has_current:
@@ -569,8 +626,8 @@ async def import_file(
             old_identity = None
         identity = compare_project_identity(old_identity, incoming_identity)
 
-    with store.lock:
-        current = store.read()
+    with project().store.lock:
+        current = project().store.read()
         recover_same_source = (current.get("recovery_error")
                                and current["upload"].get("sha256") == upload["sha256"])
         if not current.get("upload") or recover_same_source:
@@ -585,7 +642,7 @@ async def import_file(
             else:
                 state = _commit_import_state(current, committed_upload, carry_selection=False, carry_manual_edits=False)
             try:
-                store.write(state)
+                project().store.write(state)
             except Exception:
                 destination.replace(target)
                 raise
@@ -596,7 +653,7 @@ async def import_file(
             raise HTTPException(status_code=409, detail="โครงการถูกเปลี่ยนระหว่างอัปโหลด · กรุณาเลือกไฟล์ใหม่")
         _clear_pending_import()
         edits = list(current.get("manual_edits") or [])
-        _PENDING_IMPORT = {
+        project().pending = {
             "token": token, "target": str(target), "upload": upload, "expires_at": time.time() + PENDING_IMPORT_TTL_SECONDS,
             "base_upload": _upload_signature(current),
             "base_edits": edits, "base_selection": dict(((current.get("selection") or {}).get("overrides")) or {}),
@@ -611,7 +668,7 @@ async def import_file(
             "engineering_edit_count": sum(is_engineering(edit) for edit in edits),
             "affected_levels": sorted({str(e.get("level_name") or e.get("level_key")) for e in edits}),
             "identity": identity,
-            "carry_selection": _PENDING_IMPORT["carry_selection"],
+            "carry_selection": project().pending["carry_selection"],
             "carry_manual_edits": False,
         }
 
@@ -619,8 +676,7 @@ async def import_file(
 @app.post("/api/import/confirm")
 @state_transaction
 def confirm_import(request: ImportConfirmation) -> dict[str, Any]:
-    global _PENDING_IMPORT
-    pending = _PENDING_IMPORT
+    pending = project().pending
     if pending is None or pending["token"] != request.pending_token:
         raise HTTPException(status_code=409, detail="คำขอนำเข้านี้ไม่ใช่รายการล่าสุด หรือถูกยกเลิกแล้ว")
     if time.time() > pending["expires_at"]:
@@ -639,7 +695,7 @@ def confirm_import(request: ImportConfirmation) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="ไม่สามารถอ่านไฟล์รอยืนยันได้")
     if actual != pending["upload"]["sha256"]:
         raise HTTPException(status_code=409, detail="เนื้อหาไฟล์รอยืนยันถูกเปลี่ยน · นำเข้าใหม่")
-    current = store.read()
+    current = project().store.read()
     if current.get("recovery_error") and (request.carry_manual_edits or pending["carry_selection"]):
         raise HTTPException(status_code=409, detail=current["recovery_error"])
     if (_upload_signature(current) != tuple(pending["base_upload"])
@@ -659,11 +715,11 @@ def confirm_import(request: ImportConfirmation) -> dict[str, Any]:
         verified_registration=pending["identity"]["status"] == "verified",
     )
     try:
-        store.write(state)  # atomic; old project remains on failed confirmation
+        project().store.write(state)  # atomic; old project remains on failed confirmation
     except Exception:
         destination.replace(target)
         raise
-    _PENDING_IMPORT = None
+    project().pending = None
     return {"status": "ok", "upload": state["upload"],
             "carried_decisions_pending": len((state.get("selection") or {}).get("overrides") or {}),
             "manual_edits_carried": len(state["manual_edits"])}
@@ -672,7 +728,7 @@ def confirm_import(request: ImportConfirmation) -> dict[str, Any]:
 @app.post("/api/import/cancel")
 @state_transaction
 def cancel_import(request: ImportConfirmation) -> dict[str, Any]:
-    pending = _PENDING_IMPORT
+    pending = project().pending
     if pending is None or pending["token"] != request.pending_token:
         raise HTTPException(status_code=409, detail="คำขอนำเข้านี้ไม่ใช่รายการล่าสุด")
     _clear_pending_import()
@@ -681,7 +737,7 @@ def cancel_import(request: ImportConfirmation) -> dict[str, Any]:
 
 @app.post("/api/analyze")
 def analyze() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     proof = prove_current_upload(state)
     path = proof.path
     suffix = path.suffix.lower()
@@ -689,13 +745,13 @@ def analyze() -> dict[str, Any]:
     if suffix == ".ifc":
         try:
             # The audit of the same file content is reused (re-imports, revisions).
-            audit_cache = CACHE_DIR / f"audit_{state['upload']['sha256'][:24]}_{APP_VERSION}.json"
+            audit_cache = checked(project().cache, f"audit_{state['upload']['sha256'][:24]}_{APP_VERSION}.json")
             if audit_cache.exists():
                 result = json.loads(audit_cache.read_text(encoding="utf-8"))
                 result["source_file"] = str(path)
             else:
                 result = model_jobs.run("audit", "ifc_service:audit_ifc", path, files=[path], kind="open")
-                CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                project().cache.mkdir(parents=True, exist_ok=True)
                 audit_cache.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         except ImportError as exc:
             raise HTTPException(
@@ -709,7 +765,7 @@ def analyze() -> dict[str, Any]:
         previous_proof = None
         if revision.get("status") == "pending":
             try:
-                previous_proof = prove_upload(revision.get("previous_upload") or {}, store.path.parent, proof=True)
+                previous_proof = prove_upload(revision.get("previous_upload") or {}, project().store.path.parent, proof=True)
                 previous_path = previous_proof.path if previous_proof else None
                 carried, report = model_jobs.run(
                     "revision", "revision_service:compare_revisions",
@@ -728,7 +784,7 @@ def analyze() -> dict[str, Any]:
             result["revision"] = state["revision"]
             result["warnings"] = report_messages(state["revision"]) + list(result.get("warnings") or [])
 
-        with store.lock:
+        with project().store.lock:
             fresh = reread_state_for(path, proof, previous_proof)
             if revision.get("status") == "pending":       # carry-over computed above
                 fresh["revision"] = state["revision"]
@@ -738,7 +794,7 @@ def analyze() -> dict[str, Any]:
                 "status": "ifc_audited",
                 "message": "IFC audit complete. Load 3D geometry and review selection.",
             }
-            store.write(fresh)
+            project().store.write(fresh)
         return result
 
     result = {
@@ -750,13 +806,13 @@ def analyze() -> dict[str, Any]:
         ),
     }
     state["analysis"] = result
-    store.write(state)
+    project().store.write(state)
     return result
 
 
 @app.post("/api/ifc/geometry")
 def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     path = current_upload_or_404(state)
     if path.suffix.lower() != ".ifc":
         raise HTTPException(status_code=400, detail="Current input is not IFC.")
@@ -769,7 +825,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
     cache_path = ifc_cache_path(sha, request.mode, request.storey_ids, request.tier)
     # The browser gets a lighter copy (heavy meshes as footprint prisms); the full
     # meshes stay in cache_path for the pedestrian model.
-    view_path = cache_path.with_name(cache_path.stem + f"_view{VIEW_MAX_TRIANGLES}.json")
+    view_path = checked(project().cache, cache_path.stem + f"_view{VIEW_MAX_TRIANGLES}.json")
     try:
         result = model_jobs.run(
             "geometry", "ifc_geometry_service:extract_to_cache", path, cache_path, view_path,
@@ -789,7 +845,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=job_error_detail(exc, "IFC geometry extraction failed"))
     prune_geometry_cache(keep=view_path)
 
-    with store.lock:
+    with project().store.lock:
         state = reread_state_for(path, proof)
         previous_loaded = set((state.get("geometry") or {}).get("loaded_storey_ids", []))
         requested = {int(v) for v in request.storey_ids}
@@ -811,7 +867,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
                 "status": "ifc_3d_review",
                 "message": "Filtered 3D IFC loaded. Review selection before semantic extraction.",
             }
-        store.write(state)
+        project().store.write(state)
     # The meshes go to the browser straight from the cache file: the server
     # process never parses them (a 371 MB IFC gives about 140 MB of meshes).
     return FileResponse(view_path, media_type="application/json")
@@ -819,7 +875,7 @@ def load_ifc_geometry(request: GeometryRequest) -> dict[str, Any]:
 
 @app.get("/api/revision")
 def get_revision() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     revision = state.get("revision")
     if not revision:
         raise HTTPException(status_code=404, detail="No revision carry-over for the current import.")
@@ -828,14 +884,14 @@ def get_revision() -> dict[str, Any]:
 
 @app.get("/api/selection")
 def get_selection() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     return state.get("selection") or {"mode": "auto", "overrides": {}}
 
 
 @app.post("/api/selection")
 @state_transaction
 def update_selection(update: SelectionUpdate) -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     selection = state.setdefault("selection", {"mode": "auto", "overrides": {}})
     overrides = selection.setdefault("overrides", {})
 
@@ -852,14 +908,14 @@ def update_selection(update: SelectionUpdate) -> dict[str, Any]:
             "message": "Selection changed. Regenerate semantic model before build.",
         }
 
-    store.write(state)
+    project().store.write(state)
     return {"status": "ok", "selection": selection}
 
 
 @app.post("/api/selection/bulk")
 @state_transaction
 def bulk_update_selection(update: BulkSelectionUpdate) -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     selection = state.setdefault("selection", {"mode": "auto", "overrides": {}})
     overrides = selection.setdefault("overrides", {})
 
@@ -876,7 +932,7 @@ def bulk_update_selection(update: BulkSelectionUpdate) -> dict[str, Any]:
             "message": "Selection changed. Regenerate semantic model before build.",
         }
 
-    store.write(state)
+    project().store.write(state)
     return {"status": "ok", "selection": selection}
 
 
@@ -899,7 +955,7 @@ def _cached_stair_overview(path: str, source_sha256: str,
     # Keep only small summaries; a changed IFC or selection cannot reuse an old decision.
     # Runs only on a cache miss (the cache key is the verified content hash), so the
     # full-content check costs nothing on a hit and an exception is never cached.
-    proof = prove_upload({"path": path, "sha256": source_sha256}, store.path.parent, proof=True)
+    proof = prove_upload({"path": path, "sha256": source_sha256}, project().store.path.parent, proof=True)
     if proof is None:
         raise HTTPException(status_code=409, detail=UPLOAD_CHANGED_DETAIL)
     source = proof.path
@@ -913,7 +969,7 @@ def _cached_stair_overview(path: str, source_sha256: str,
 @app.get("/api/stairs")
 def get_stairs() -> dict[str, Any]:
     """Stair/ramp units (parent stairs and stand-alone flights) and their review state."""
-    state = store.read()
+    state = project().store.read()
     path = current_upload_or_404(state)
     if path.suffix.lower() != ".ifc":
         raise HTTPException(status_code=400, detail="Current input is not IFC.")
@@ -931,7 +987,7 @@ def bulk_update_stairs(update: StairBulkUpdate) -> dict[str, Any]:
     so a stair is never converted twice. A flight that was excluded
     explicitly stays excluded.
     """
-    state = store.read()
+    state = project().store.read()
     path = current_upload_or_404(state)
     if path.suffix.lower() != ".ifc":
         raise HTTPException(status_code=400, detail="Current input is not IFC.")
@@ -962,7 +1018,7 @@ def bulk_update_stairs(update: StairBulkUpdate) -> dict[str, Any]:
             "status": "selection_changed",
             "message": "Selection changed. Regenerate semantic model before build.",
         }
-    store.write(state)
+    project().store.write(state)
     return {
         "status": "ok",
         "changed": changed,
@@ -982,7 +1038,7 @@ def generate_ifc_semantic() -> dict[str, Any]:
 
 
 def _generate_ifc_semantic() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     path = current_upload_or_404(state)
     if path.suffix.lower() != ".ifc":
         raise HTTPException(status_code=400, detail="Current input is not IFC.")
@@ -1037,7 +1093,7 @@ def _generate_ifc_semantic() -> dict[str, Any]:
     summary = semantic["ifc_semantic"]["summary"]
     warnings = semantic["ifc_semantic"]["warnings"]
 
-    with store.lock:
+    with project().store.lock:
         used_overrides, used_edits = dict(overrides), list(state.get("manual_edits") or [])
         state = reread_state_for(path, proof)
         changed_meanwhile = (dict((state.get("selection") or {}).get("overrides", {})) != used_overrides
@@ -1063,7 +1119,7 @@ def _generate_ifc_semantic() -> dict[str, Any]:
             "status": "semantic_ready",
             "message": "Semantic model ready. Validate, then Build Viswalk through Vissim COM.",
         })
-        store.write(state)
+        project().store.write(state)
         prune_semantic_generations(output_path)
 
     return {
@@ -1084,7 +1140,7 @@ def current_semantic_path_not_stale(state: dict[str, Any] | None = None) -> Path
     """Engine-facing exports never hand out a model that no longer matches the
     selection or plan edits (F-03)."""
     if state is None:
-        state = store.read()
+        state = project().store.read()
     path = current_semantic_path_or_404(state)
     if (state.get("semantic") or {}).get("stale", False):
         raise HTTPException(
@@ -1098,7 +1154,7 @@ def current_semantic_path_not_stale(state: dict[str, Any] | None = None) -> Path
 def get_ifc_semantic(draft: bool = False) -> dict[str, Any]:
     """The current pedestrian model. A stale model is returned only with
     ``draft=1`` (the UI showing what is on screen) and is then marked stale."""
-    state = store.read()
+    state = project().store.read()
     path = current_semantic_path_or_404(state) if draft else current_semantic_path_not_stale(state)
     model = json.loads(path.read_text(encoding="utf-8"))
     if draft and (state.get("semantic") or {}).get("stale", False):
@@ -1130,13 +1186,13 @@ def download_engine_input() -> FileResponse:
 @state_transaction
 def export_engine_input() -> dict[str, Any]:
     source = current_semantic_path_not_stale()
-    target = PROJECT_ROOT / "geometry_ifc_v03.json"
+    target = project().root / "geometry_ifc_v03.json"
     shutil.copyfile(source, target)
 
-    state = store.read()
+    state = project().store.read()
     semantic = state.setdefault("semantic", {})
     semantic["engine_input_path"] = str(target)
-    store.write(state)
+    project().store.write(state)
 
     return {
         "status": "ok",
@@ -1152,7 +1208,7 @@ def export_engine_input() -> dict[str, Any]:
 
 def current_build_result_or_404(state: dict[str, Any] | None = None) -> dict[str, Any]:
     if state is None:
-        state = store.read()
+        state = project().store.read()
     build = state.get("build") or {}
     result = build.get("result") or {}
     if build.get("status") != "success" or not result:
@@ -1162,7 +1218,7 @@ def current_build_result_or_404(state: dict[str, Any] | None = None) -> dict[str
 
 @app.post("/api/validate")
 def validate_current_semantic() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     semantic_path = current_semantic_path_or_404(state)
     semantic = state.get("semantic") or {}
     if semantic.get("stale", False):
@@ -1172,7 +1228,7 @@ def validate_current_semantic() -> dict[str, Any]:
         )
 
     try:
-        result = validate_engine_input(APP_DIR, PROJECT_ROOT, semantic_path)
+        result = validate_engine_input(APP_DIR, project().root, semantic_path)
     except Exception as exc:
         raise HTTPException(
             status_code=500,
@@ -1191,7 +1247,7 @@ def reread_state_for(path: Path, *proofs: UploadProof | None) -> dict[str, Any]:
     """Fresh project state after a long job, refusing to write results for a file
     that is no longer the current upload (another import happened meanwhile) or
     whose bytes changed after they were verified and before the job finished."""
-    state = store.read()
+    state = project().store.read()
     if (state.get("recovery_error") or str((state.get("upload") or {}).get("path")) != str(path)
             or not all(proof.still_valid() for proof in proofs if proof is not None)):
         raise HTTPException(status_code=409, detail="ไฟล์ IFC ถูกเปลี่ยนระหว่างประมวลผล · ผลนี้ถูกยกเลิก")
@@ -1199,7 +1255,7 @@ def reread_state_for(path: Path, *proofs: UploadProof | None) -> dict[str, Any]:
 
 
 def state_for_semantic_generation(semantic_path: Path) -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     semantic = state.get("semantic") or {}
     if semantic.get("path") != str(semantic_path) or semantic.get("stale") or not semantic_path.is_file():
         raise HTTPException(status_code=409,
@@ -1211,10 +1267,10 @@ def commit_build_status(semantic_path: Path, build: dict[str, Any]) -> None:
     """Record a validation/build result on a fresh state, only if it is still about
     the current, non-stale pedestrian model (F-07: no lost update, no result for a
     model that changed while Vissim / the engine ran)."""
-    with store.lock:
+    with project().store.lock:
         state = state_for_semantic_generation(semantic_path)
         state["build"] = {**build, "semantic_path": str(semantic_path)}
-        store.write(state)
+        project().store.write(state)
 
 
 def _mark_semantic_stale(state: dict[str, Any], message: str) -> None:
@@ -1316,7 +1372,7 @@ def edits_with_review(state: dict[str, Any]) -> list[dict[str, Any]]:
 
 @app.get("/api/edits")
 def list_manual_edits() -> dict[str, Any]:
-    return {"edits": edits_with_review(store.read())}
+    return {"edits": edits_with_review(project().store.read())}
 
 
 @app.post("/api/edits")
@@ -1333,7 +1389,7 @@ def add_manual_edit(edit: ManualEdit | EngineeringCreate) -> dict[str, Any]:
     problem = validate_edit(data)
     if problem:
         raise HTTPException(status_code=400, detail=f"แก้ไขบนแปลนไม่ได้: {problem}")
-    state = store.read()
+    state = project().store.read()
     try:
         levels = json.loads(current_semantic_path_or_404().read_text(encoding="utf-8")).get("levels", [])
     except HTTPException:
@@ -1351,7 +1407,7 @@ def add_manual_edit(edit: ManualEdit | EngineeringCreate) -> dict[str, Any]:
     data["revision"] = 1
     edits.append(data)
     _mark_semantic_stale(state, "Plan edit added. Regenerate the pedestrian model.")
-    store.write(state)
+    project().store.write(state)
     return {"edit": data, "edits": edits_with_review(state)}
 
 
@@ -1385,7 +1441,7 @@ def _add_engineering_edit(request: EngineeringCreate) -> dict[str, Any]:
     from datetime import datetime, timezone
     from engineering_geometry import clip_problem, corridor_problem
 
-    state = store.read()
+    state = project().store.read()
     _check_request_source(state, request.expected_source_sha256)
     existing = state.setdefault("manual_edits", [])
     receipts = state.setdefault("engineering_edit_receipts", {})
@@ -1449,7 +1505,7 @@ def _add_engineering_edit(request: EngineeringCreate) -> dict[str, Any]:
     existing.append(edit)
     receipts[request.request_id] = {"hash": request_hash, "uid": edit["uid"]}
     _mark_semantic_stale(state, "Engineering correction saved. Regenerate the pedestrian model.")
-    store.write(state)
+    project().store.write(state)
     views = edits_with_review(state)
     return {"edit": next(item for item in views if item["uid"] == edit["uid"]), "edits": views}
 
@@ -1487,7 +1543,7 @@ def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
 
     from manual_edits import edit_revision, edit_shape_type, polygon_fingerprint, validate_edit
 
-    state = store.read()
+    state = project().store.read()
     edits = state.get("manual_edits") or []
     current = next((e for e in edits if e.get("id") == edit_id), None)
     if current is None:
@@ -1544,7 +1600,7 @@ def patch_manual_edit(edit_id: str, patch: ManualEditPatch) -> dict[str, Any]:
         updated.update(polygon=patch.polygon, shape_type=next_shape)
     state["manual_edits"] = [updated if e.get("id") == edit_id else e for e in edits]
     _mark_semantic_stale(state, "Plan edit geometry changed. Regenerate the pedestrian model.")
-    store.write(state)
+    project().store.write(state)
     views = edits_with_review(state)
     return {"edit": next(edit for edit in views if edit["uid"] == updated["uid"]) if engineering else updated,
             "edits": views}
@@ -1559,7 +1615,7 @@ def delete_manual_edit(
     expected_source_sha256: str | None = None,
     expected_dependents: list[str] | None = Query(default=None),
 ) -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     edits = state.get("manual_edits") or []
     current = next((e for e in edits if e.get("id") == edit_id), None)
     if current is None:
@@ -1573,7 +1629,7 @@ def delete_manual_edit(
             _check_dependents(edits, current["uid"], expected_dependents)
     state["manual_edits"] = [e for e in edits if e.get("id") != edit_id]
     _mark_semantic_stale(state, "Plan edit removed. Regenerate the pedestrian model.")
-    store.write(state)
+    project().store.write(state)
     return {"edits": edits_with_review(state)}
 
 
@@ -1665,7 +1721,7 @@ def _current_gate(state: dict[str, Any], validation: dict[str, Any] | None = Non
 
 @app.get("/api/gate")
 def get_engineering_gate() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     if (state.get("semantic") or {}).get("stale", False):
         raise HTTPException(status_code=400, detail="โมเดลคนเดินไม่ตรงกับการเลือกล่าสุด · เตรียมโมเดลคนเดินอีกครั้ง")
     return _current_gate(state)
@@ -1697,7 +1753,7 @@ def get_build_progress() -> dict[str, Any]:
 
 
 def _build_current_semantic_in_vissim() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     semantic_path = current_semantic_path_or_404(state)
     semantic = state.get("semantic") or {}
     if semantic.get("stale", False):
@@ -1715,14 +1771,14 @@ def _build_current_semantic_in_vissim() -> dict[str, Any]:
 
     # Always validate immediately before build; do not trust an older validation state.
     try:
-        validation = validate_engine_input(APP_DIR, PROJECT_ROOT, semantic_path)
+        validation = validate_engine_input(APP_DIR, project().root, semantic_path)
         gate = _current_gate(state_for_semantic_generation(semantic_path), validation, semantic_path)
         if not gate["passed"]:
             commit_build_status(semantic_path, {"status": "validated", "validation": validation,
                                                 "message": "Engineering gate not passed."})
             raise GateNotPassed(gate)
         state_for_semantic_generation(semantic_path)
-        result = build_vissim_model(APP_DIR, PROJECT_ROOT, semantic_path, source_name)
+        result = build_vissim_model(APP_DIR, project().root, semantic_path, source_name)
         if result.get("validation") is not None:
             validation = result["validation"]
             gate = _current_gate(state_for_semantic_generation(semantic_path), validation, semantic_path)
@@ -1763,7 +1819,7 @@ def _build_current_semantic_in_vissim() -> dict[str, Any]:
 def diagnostic_transaction():
     """Exclude active builds and generation during snapshots and publication."""
     # Both jobs must read the project under this lock before touching artifacts.
-    with store.lock:
+    with project().store.lock:
         if BUILD_LOCK.locked():
             raise HTTPException(409, "Wait for the Viswalk build to finish.")
         if SEMANTIC_LOCK.locked():
@@ -1772,7 +1828,7 @@ def diagnostic_transaction():
 
 
 def _diagnostic_store() -> ProjectStateStore:
-    return ProjectStateStore(store.path.with_name("viswalk_diagnostics.json"))
+    return ProjectStateStore(project().store.path.with_name("viswalk_diagnostics.json"))
 
 
 def _diagnostic_snapshot(state: dict):
@@ -1813,7 +1869,7 @@ def _diagnostic_view(state: dict, build, saved: dict, problem: str | None = None
 @app.get("/api/build/diagnostics")
 def get_build_diagnostics() -> dict[str, Any]:
     with diagnostic_transaction():
-        state = store.read()
+        state = project().store.read()
         build, problem = _diagnostic_snapshot(state)
         return _diagnostic_view(state, build, _diagnostic_store().read(), problem)
 
@@ -1835,7 +1891,7 @@ def import_viswalk_logs(token: str, encoding: str, observed_initialization: str,
         raise HTTPException(400, "Expected Viswalk log filenames.")
 
     def checked_snapshot():
-        state = store.read()
+        state = project().store.read()
         build, problem = _diagnostic_snapshot(state)
         if not build:
             raise HTTPException(409, problem or "A current Viswalk build is required.")
@@ -1914,7 +1970,7 @@ async def upload_viswalk_logs(request: Request) -> dict[str, Any]:
 
 @app.get("/api/build/latest/download")
 def download_latest_inpx() -> FileResponse:
-    state = store.read()
+    state = project().store.read()
     result = current_build_result_or_404(state)
     path = Path(result["output_path"])
     if not path.exists():
@@ -1966,7 +2022,7 @@ def open_latest_build_folder() -> dict[str, Any]:
 
 @app.get("/api/build-readiness")
 def build_readiness() -> dict[str, Any]:
-    state = store.read()
+    state = project().store.read()
     analysis = state.get("analysis") or {}
     geometry = state.get("geometry") or {}
     semantic = state.get("semantic") or {}

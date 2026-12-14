@@ -86,10 +86,10 @@ def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
     from state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     b = Building([0.0, 3.0])
     b.slab([(0, 0), (8, 0), (8, 6), (0, 6)], 0.0, b.storeys[0])
     path = b.write(tmp_path / "c.ifc")
@@ -106,7 +106,7 @@ def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
         assert geo["outcome"] == "success" and geo["element_count"] == 1
         sources.append(geo["source_file"])
     assert sources[0] == sources[1]                     # second import served from the first one's cache
-    cached = sorted(p.name for p in (tmp_path / "CACHE_DIR").glob("geo_*.json"))
+    cached = sorted(p.name for p in (tmp_path / "cache").glob("geo_*.json"))
     assert len(cached) == 2 and cached[1].endswith("_view2000.json")    # full meshes + lighter view copy
     assert c.post("/api/ifc/semantic").status_code == 200
 

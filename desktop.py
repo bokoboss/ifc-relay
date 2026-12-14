@@ -70,9 +70,16 @@ class DesktopBridge:
             return False
         return True
 
-    def import_ifc(self, carry_selection):
-        with self._working():
-            return self._import_ifc(carry_selection)
+    def _native(self, session, action, *args):
+        from app import library, HTTPException, ProjectStateError
+        try:
+            with self._working(), library.lease(session):
+                return action(*args)
+        except (HTTPException, ProjectStateError) as exc:
+            return json_response(409, {"detail": getattr(exc, "detail", str(exc))})
+
+    def import_ifc(self, carry_selection, session=None):
+        return self._native(session, self._import_ifc, carry_selection)
 
     def _import_ifc(self, carry_selection):
         paths = self._window.create_file_dialog(
@@ -97,47 +104,48 @@ class DesktopBridge:
                 return json_response(error.status_code, {"detail": error.detail})
         return json_response(200, result)
 
-    def import_viswalk_logs(self, token, encoding, observed_initialization):
+    def import_viswalk_logs(self, token, encoding, observed_initialization, session=None):
+        return self._native(session, self._import_logs, token, encoding, observed_initialization)
+
+    def _import_logs(self, token, encoding, observed_initialization):
         """Select files natively; never accept a filesystem path from JavaScript."""
         from fastapi import HTTPException
         from app import import_viswalk_logs
         from build_diagnostics import MAX_LOGS, MAX_LOG_BYTES, MAX_TOTAL_LOG_BYTES
 
-        with self._working():
-            paths = self._window.create_file_dialog(
-                webview.FileDialog.OPEN, allow_multiple=True, file_types=("Viswalk logs (*.err)",),
-            )
-            if not paths:
-                return None
-            if len(paths) > MAX_LOGS:
-                return json_response(400, {"detail": f"Select up to {MAX_LOGS} Viswalk logs."})
-            logs = []
-            remaining = MAX_TOTAL_LOG_BYTES
-            try:
-                for filename in paths:
-                    path = Path(filename)
-                    with path.open("rb") as source:
-                        data = source.read(min(remaining, MAX_LOG_BYTES) + 1)
-                    if len(data) > min(remaining, MAX_LOG_BYTES):
-                        return json_response(413, {"detail": "Viswalk log selection is too large."})
-                    logs.append((path.name, data))
-                    remaining -= len(data)
-                return json_response(200, import_viswalk_logs(token, encoding, observed_initialization, logs))
-            except HTTPException as error:
-                return json_response(error.status_code, {"detail": error.detail})
-            except OSError:
-                return json_response(400, {"detail": "Could not read the selected Viswalk logs."})
-
-    def request(self, method, path, body=None):
+        paths = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, allow_multiple=True, file_types=("Viswalk logs (*.err)",),
+        )
+        if not paths:
+            return None
+        if len(paths) > MAX_LOGS:
+            return json_response(400, {"detail": f"Select up to {MAX_LOGS} Viswalk logs."})
+        logs = []
+        remaining = MAX_TOTAL_LOG_BYTES
+        try:
+            for filename in paths:
+                path = Path(filename)
+                with path.open("rb") as source:
+                    data = source.read(min(remaining, MAX_LOG_BYTES) + 1)
+                if len(data) > min(remaining, MAX_LOG_BYTES):
+                    return json_response(413, {"detail": "Viswalk log selection is too large."})
+                logs.append((path.name, data))
+                remaining -= len(data)
+            return json_response(200, import_viswalk_logs(token, encoding, observed_initialization, logs))
+        except HTTPException as error:
+            return json_response(error.status_code, {"detail": error.detail})
+        except OSError:
+            return json_response(400, {"detail": "Could not read the selected Viswalk logs."})
+    def request(self, method, path, body=None, session=None):
         if not isinstance(path, str):
             return json_response(404, {"detail": "Not Found"})
         url = urlsplit(path)
         if url.scheme or url.netloc or not url.path.startswith("/api/"):
             return json_response(404, {"detail": "Not Found"})
         with self._working():
-            return asyncio.run(self._request(method, path, body))
+            return asyncio.run(self._request(method, path, body, session))
 
-    async def _dispatch(self, method, path, body=None):
+    async def _dispatch(self, method, path, body=None, session=None):
         from app import app
 
         file_path = None
@@ -159,18 +167,20 @@ class DesktopBridge:
             app=capture_files, raise_app_exceptions=False,
         )
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            headers = {"Content-Type": "application/json"} if body is not None else None
+            headers = {"Content-Type": "application/json"} if body is not None else {}
+            if session is not None:
+                headers["X-Project-Session"] = session
             response = await client.request(method, path, content=body, headers=headers)
         return response, file_path
 
-    async def _request(self, method, path, body):
-        response, file_path = await self._dispatch(method, path, body)
+    async def _request(self, method, path, body, session):
+        response, file_path = await self._dispatch(method, path, body, session)
         if file_path is not None and response.is_success:
             token = uuid4().hex
             with self._geometry_lock:
                 if len(self._geometry) == 16:
                     self._geometry.pop(next(iter(self._geometry)))
-                self._geometry[token] = file_path
+                self._geometry[token] = (session, file_path)
             return {"fileUrl": GEOMETRY_PREFIX + token}
         return {
             "status": response.status_code,
@@ -178,11 +188,10 @@ class DesktopBridge:
             "body": response.text,
         }
 
-    def save_output(self, output):
-        with self._working():
-            return self._save_output(output)
+    def save_output(self, output, session=None):
+        return self._native(session, self._save_output, output, session)
 
-    def _save_output(self, output):
+    def _save_output(self, output, session):
         from fastapi import HTTPException
 
         if output in ("manifest", "checklist"):
@@ -195,7 +204,7 @@ class DesktopBridge:
             source = Path(result.get(f"{output}_path") or "")
             filename = source.name
         elif output in OUTPUT_ROUTES:
-            response, file_path = asyncio.run(self._dispatch("GET", output))
+            response, file_path = asyncio.run(self._dispatch("GET", output, session=session))
             if not response.is_success or file_path is None:
                 return {
                     "status": response.status_code, "contentType": response.headers.get("content-type", ""),
@@ -214,6 +223,9 @@ class DesktopBridge:
         if not selected:
             return json_response(200, {"status": "cancelled"})
         destination = Path(selected if isinstance(selected, str) else selected[0])
+        from app import library
+        if destination.resolve().is_relative_to(library.root):
+            return json_response(409, {"detail": "Choose a destination outside project storage."})
         temporary = None
         try:
             if destination.resolve() != source.resolve():
@@ -236,8 +248,9 @@ class DesktopBridge:
         cors = f"Access-Control-Allow-Origin: {ORIGIN}\r\nCache-Control: no-store"
         if args.Request.Method == "GET" and headers.Contains("Origin") and headers.GetHeader("Origin") == ORIGIN:
             with self._geometry_lock:
-                path = self._geometry.pop(token, None)
-            if path:
+                session, path = self._geometry.pop(token, (None, None))
+            from app import library
+            if path and session == library.active.token:
                 try:
                     stream = FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)
                 except IOException:
@@ -293,7 +306,8 @@ def main():
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     webview.settings["REMOTE_DEBUGGING_PORT"] = None
 
-    with TemporaryDirectory(prefix="ifc-relay-desktop-", ignore_cleanup_errors=True) as directory:
+    from app import library
+    with library.owner(), TemporaryDirectory(prefix="ifc-relay-desktop-", ignore_cleanup_errors=True) as directory:
         scratch = Path(directory)
         assets = scratch / "assets"
         copytree(ROOT / "static", assets / "static")

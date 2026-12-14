@@ -116,7 +116,7 @@ a.link-btn {display:inline-flex;align-items:center;}
 }
 .brand-mark svg {width:24px;height:24px;}
 .topbar-brand-copy {min-width:0;max-width:190px;}
-.brand-title {white-space:nowrap;}
+.brand-title {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .brand-title {font-size:14px;font-weight:700;line-height:1.2;color:var(--ink-900);}
 .file-meta {
   display:block;margin-top:1px;font-size:12px;color:var(--text-muted);
@@ -736,3 +736,13 @@ button[aria-busy="true"]::after {
 #viewerCanvasHost canvas.plan-vertex-tool { cursor: crosshair; }
 #viewerCanvasHost canvas.plan-vertex-tool.manual-dragging { cursor: grabbing !important; }
 .plan-tool[data-tool="vertex"].active { background:var(--primary-deep); }
+
+#projectDialog {width:min(440px,92vw);padding:22px;border:1px solid var(--divider);border-radius:12px;color:inherit;}
+#projectDialog::backdrop {background:rgb(15 34 41 / 42%);}
+#projectDialog h2 {margin:0;font-size:18px;}
+#projectDialog label {display:grid;gap:4px;margin:16px 0 8px;}
+#projectDialog input,#projectDialog select {width:100%;min-width:0;padding:7px;font:inherit;border:1px solid var(--divider);border-radius:6px;}
+#projectDialog button {margin:3px 0;}
+#projectNotice,#manageProjects {overflow-wrap:anywhere;}
+.tools-dropdown-items {max-height:calc(100vh - 90px);overflow-y:auto;}
+#manageProjects {white-space:normal;}

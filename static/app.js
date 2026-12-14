@@ -223,14 +223,103 @@ const desktopReady = desktopMode && new Promise(resolve => {
   else window.addEventListener('pywebviewready', () => resolve(window.pywebview.api), { once: true });
 });
 
+const projectDialog = document.getElementById('projectDialog');
+const projectList = document.getElementById('projectList');
+const backupList = document.getElementById('backupList');
+const projectNotice = document.getElementById('projectNotice');
+const manageProjects = document.getElementById('manageProjects');
+let projectClosed = false;
+let projectId = null;
+const projectChannel = typeof BroadcastChannel === 'function' && new BroadcastChannel('ifc-relay-projects');
+if (projectChannel) projectChannel.onmessage = async event => {
+  if (event.data !== await projectReady) return;
+  projectClosed = true;
+  setMessage('เปลี่ยนโครงการในหน้าต่างอื่นแล้ว · โหลดหน้านี้ใหม่เพื่อทำงานต่อ');
+};
+
+function showProjects(catalog) {
+  const options = rows => rows.map(row => new Option(row.name, row.id));
+  projectList.replaceChildren(...options(catalog.projects));
+  backupList.replaceChildren(...options(catalog.backups));
+  projectList.value = catalog.active || 'default';
+  const name = catalog.projects.find(row => row.id === catalog.active)?.name;
+  manageProjects.textContent = name ? 'จัดการโครงการ · ' + name : 'เปิดโครงการ';
+  document.title = (name || '') + ' — IFC Relay';
+  if (name && catalog.active !== 'default') {
+    const brand = document.querySelector('.brand-title');
+    brand.textContent = 'IFC Relay · ' + name;
+    brand.title = name;
+  }
+  projectDialog.querySelector('[data-project="restore"]').disabled = !catalog.backups.length;
+  projectDialog.querySelector('[data-project="backup"]').disabled = !name;
+}
+
+// One document owns one immutable session, including native pickers and downloads.
+const projectReady = requestApi('/api/projects', {}, null).then(catalog => {
+  projectId = catalog.active;
+  showProjects(catalog);
+  if (!desktopMode) {
+    for (const link of document.querySelectorAll('a[href^="/api/"]')) {
+      link.search = '?session=' + catalog.token;
+    }
+  }
+  if (!projectId) projectDialog.showModal();
+  return catalog.token;
+});
+
+manageProjects.onclick = () => {
+  manageProjects.closest('details').open = false;
+  projectNotice.textContent = '';
+  projectDialog.showModal();
+};
+document.getElementById('projectClose').onclick = () => projectDialog.close();
+for (const button of projectDialog.querySelectorAll('[data-project]')) {
+  button.onclick = async () => {
+    const action = button.dataset.project;
+    const name = document.getElementById('newProjectName').value.trim();
+    if ((action === 'new' || action === 'restore') && !name) {
+      projectNotice.textContent = 'กรุณากรอกชื่อโครงการใหม่';
+      return;
+    }
+    const id = action === 'restore' ? backupList.value : projectList.value;
+    projectDialog.inert = true;
+    projectNotice.textContent = 'กำลังดำเนินการ…';
+    try {
+      const result = await api('/api/projects', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, name, id }) });
+      if (action !== 'backup') {
+        projectClosed = true;
+        if (projectChannel) projectChannel.postMessage(await projectReady);
+        window.location.reload();
+        return;
+      }
+      showProjects(await api('/api/projects'));
+      backupList.value = result.id;
+      projectNotice.textContent = 'สำรองโครงการแล้ว';
+    } catch (error) {
+      projectNotice.textContent = error.message;
+    } finally {
+      projectDialog.inert = false;
+    }
+  };
+}
+
 async function api(url, options = {}) {
+  const token = await projectReady;
+  if (projectClosed) throw new Error('กรุณาโหลดโครงการใหม่');
+  const data = await requestApi(url, options, token);
+  if (projectClosed) throw new Error('กรุณาโหลดโครงการใหม่');
+  return data;
+}
+
+async function requestApi(url, options, token) {
   let response;
   if (desktopMode) {
     const bridge = await desktopReady;
     let result;
-    if (url === '/api/import') result = await bridge.import_ifc(options.carrySelection);
-    else if (options.viswalkSelection) result = await bridge.import_viswalk_logs(...options.viswalkSelection);
-    else result = await bridge.request(options.method || 'GET', url, options.body ?? null);
+    if (url === '/api/import') result = await bridge.import_ifc(options.carrySelection, token);
+    else if (options.viswalkSelection) result = await bridge.import_viswalk_logs(...options.viswalkSelection, token);
+    else result = await bridge.request(options.method || 'GET', url, options.body ?? null, token);
     if (result === null) return null;  // Native file dialog cancelled.
     if (result.fileUrl) {
       try {
@@ -250,7 +339,9 @@ async function api(url, options = {}) {
       });
     }
   } else {
-    response = await fetch(url, options);
+    const headers = new Headers(options.headers);
+    if (token) headers.set('X-Project-Session', token);
+    response = await fetch(url, { ...options, headers });
   }
   // Any change on the server can make the pedestrian model stale or move the
   // workflow on: re-read the project state once things settle.
@@ -290,7 +381,7 @@ function scheduleWorkflowRefresh() {
 async function refreshWorkflowState() {
   let state;
   try {
-    state = desktopMode ? await api('/api/project') : await (await fetch('/api/project')).json();
+    state = await api('/api/project');
   } catch { return; }
   renderWorkflowState(state);
 }
@@ -440,12 +531,13 @@ function setBuildOutputReady(ready) {
 
 let savingOutput = false;
 async function startDownload(url) {
+  const token = await projectReady;
   if (desktopMode) {
     if (savingOutput) return;
     savingOutput = true;
     try {
       const bridge = await desktopReady;
-      const result = await bridge.save_output(url);
+      const result = await bridge.save_output(url, token);
       const payload = await readApiResponse(new Response(result.body, {
         status: result.status,
         headers: { 'Content-Type': result.contentType },
@@ -459,7 +551,7 @@ async function startDownload(url) {
     return;
   }
   const a = document.createElement('a');
-  a.href = url;
+  a.href = url + '?session=' + token;
   a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
@@ -950,7 +1042,7 @@ resetBtn.addEventListener('click', async () => {
     resetBtn.classList.add('armed');
     resetArmed = setTimeout(() => {
       resetArmed = null;
-      resetBtn.textContent = 'เริ่มโครงการใหม่';
+      resetBtn.textContent = 'ล้างข้อมูลโครงการนี้';
       resetBtn.classList.remove('armed');
     }, 4000);
     return;

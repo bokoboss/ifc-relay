@@ -60,12 +60,12 @@ def build(tmp_path, module):
     source.write_bytes(b"synthetic source")
     generation = tmp_path / "generation.json"
     generation.write_text("{}", encoding="utf-8")
-    state = module.store.read()
+    state = module.project().store.read()
     state.update(upload={"path": str(source), "sha256": file_sha256(source)},
                  semantic={"path": str(generation), "status": "ready",
                            "converter_version": SEMANTIC_CONVERTER_VERSION})
     artifacts = seed_build(tmp_path / "output", state)
-    module.store.write(state)
+    module.project().store.write(state)
     return TestClient(module.app), artifacts
 
 
@@ -98,7 +98,7 @@ def test_import_maps_groups_and_restores_privately(build, monkeypatch, module):
     assert post_logs(client, token).status_code == 409
     assert "Unknown <img" not in client.get("/api/project").text
     assert client.get("/static/viswalk_diagnostics.json").status_code == 404
-    monkeypatch.setattr(module, "store", ProjectStateStore(module.store.path))
+    monkeypatch.setattr(module.project(), "store", ProjectStateStore(module.project().store.path))
     assert client.get(ROUTE).json() == body
 
 
@@ -119,7 +119,7 @@ def test_rejects_stale_selection(build, tmp_path, change, module):
     client, _ = build
     token = client.get(ROUTE).json()["import_token"]
     saved = post_logs(client, token).json()
-    state = module.store.read()
+    state = module.project().store.read()
     if change == "edit":
         module._mark_semantic_stale(state, "edited")
     elif change == "regenerate":
@@ -132,7 +132,7 @@ def test_rejects_stale_selection(build, tmp_path, change, module):
         seed_build(tmp_path / "next_output", state)
     else:
         state["semantic"]["converter_version"] = "old"
-    module.store.write(state)
+    module.project().store.write(state)
     assert post_logs(client, saved["import_token"]).status_code == 409
     current = client.get(ROUTE).json()
     assert current["report_state"] == "historical" and current["report"] is None

@@ -37,7 +37,7 @@ def test_restart_recovers_verified_source_and_keeps_old_polygons_draft_only(move
     state_file, original, source, draft = moved
     before = [p.read_bytes() for p in (state_file, source, draft)]
     for _ in range(2):
-        monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+        monkeypatch.setattr(app.project(), "store", ProjectStateStore(state_file))
         with TestClient(app.app) as client:
             state = client.get("/api/project").json()
             assert Path(state["upload"]["path"]) == source
@@ -77,9 +77,9 @@ def test_existing_wrong_original_is_not_bound_to_relocated_state(moved, monkeypa
     wrong = Path(old["upload"]["path"])
     wrong.parent.mkdir(parents=True)
     wrong.write_bytes(b"a different IFC revision")
-    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    monkeypatch.setattr(app.project(), "store", ProjectStateStore(state_file))
     assert app.current_upload_or_404() == source
-    assert app.store.read()["manual_edits"][0]["polygon"] == old["manual_edits"][0]["polygon"]
+    assert app.project().store.read()["manual_edits"][0]["polygon"] == old["manual_edits"][0]["polygon"]
     source.unlink()
     with TestClient(app.app) as client:
         response = client.post("/api/analyze")
@@ -98,7 +98,7 @@ def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
     old["build"] = {"status": "success", "semantic_path": str(draft), "validation": {"build_allowed": True},
                     "result": {"output_path": str(artifact)}}
     state_file.write_text(json.dumps(old))
-    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    monkeypatch.setattr(app.project(), "store", ProjectStateStore(state_file))
     with TestClient(app.app) as client:
         assert client.get("/api/build/latest/download").status_code != 200
         assert not client.get("/api/build-readiness").json()["validation_done"]
@@ -121,7 +121,7 @@ def test_current_converter_cannot_restore_another_generations_result(moved, monk
     old["build"] = {"status": "success", "semantic_path": str(draft.with_name("older.json")),
                     "result": {"output_path": str(draft), "manifest_path": str(draft)}}
     state_file.write_text(json.dumps(old))
-    monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
+    monkeypatch.setattr(app.project(), "store", ProjectStateStore(state_file))
     # Save eligibility uses the real bridge + ASGI routes, before opening a native dialog.
     monkeypatch.setitem(sys.modules, "webview", ModuleType("webview"))
     from desktop import DesktopBridge

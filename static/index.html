@@ -109,7 +109,8 @@
                 <button id="downloadEngineTopBtn" class="secondary-btn" disabled>ดาวน์โหลด Engine JSON</button>
                 <button id="downloadInpxTopBtn" class="secondary-btn" disabled>ดาวน์โหลดไฟล์ Viswalk (.inpx)</button>
                 <div class="tools-dropdown-divider" role="separator"></div>
-                <button id="resetBtn" class="secondary-btn danger-item">เริ่มโครงการใหม่</button>
+                <button id="manageProjects" class="secondary-btn">จัดการโครงการ</button>
+                <button id="resetBtn" class="secondary-btn danger-item">ล้างข้อมูลโครงการนี้</button>
               </div>
             </details>
           </div>
@@ -632,6 +633,20 @@
           </div>
         </form>
       </dialog>
+      <dialog id="projectDialog" aria-labelledby="projectHeading">
+        <h2 id="projectHeading">โครงการในเครื่องนี้</h2>
+        <label>เลือกโครงการ <select id="projectList"></select></label>
+        <div>
+          <button class="primary-btn" data-project="open">เปิด / สลับโครงการ</button>
+          <button class="secondary-btn" data-project="backup">สำรองโครงการปัจจุบัน</button>
+        </div>
+        <label>ชื่อโครงการใหม่ <input id="newProjectName" maxlength="80" autocomplete="off"></label>
+        <button class="primary-btn" data-project="new">สร้างโครงการใหม่</button>
+        <label>ข้อมูลสำรอง <select id="backupList"></select></label>
+        <button class="secondary-btn" data-project="restore">กู้คืนเป็นโครงการใหม่</button>
+        <p id="projectNotice" role="status"></p>
+        <button class="secondary-btn" id="projectClose">ปิด</button>
+      </dialog>
     </main>
     <footer class="app-credit">
       <span>IFC Relay <span id="appVersionText"></span></span>
@@ -640,8 +655,8 @@
     </footer>
   </div>
 
-  <script src="/static/app.js?v=068" defer></script>
-  <script src="/static/app-plan.js?v=060" defer></script>
+  <script src="/static/app.js?v=069" defer></script>
+  <script src="/static/app-plan.js?v=061" defer></script>
   <script src="/static/app-model.js?v=056" defer></script>
   <script src="/static/app-review.js?v=062" defer></script>
   <script src="/static/app-tree.js?v=054" defer></script>

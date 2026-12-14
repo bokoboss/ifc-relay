@@ -147,12 +147,14 @@ function resetPlanEditHistory() {
 // Undo/redo survive a reload (per browser). Edits live on the server, so the
 // saved history is replayed against the current edit list first; if it no
 // longer fits (project reset, edits changed in another tab) it is dropped.
-const HISTORY_KEY = 'ifcrelay.editHistory';
+function historyKey() {
+  return projectId === 'default' ? 'ifcrelay.editHistory' : 'ifcrelay.editHistory.' + projectId;
+}
 const HISTORY_MAX = 50;
 
 function saveHistory() {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify({
+    localStorage.setItem(historyKey(), JSON.stringify({
       undo: editHistory.undo.slice(-HISTORY_MAX), redo: editHistory.redo.slice(-HISTORY_MAX),
     }));
   } catch { /* storage blocked: history stays in memory */ }
@@ -223,7 +225,7 @@ function restoreHistory(edits) {
   if (historyRestored) return;
   historyRestored = true;
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || 'null'); } catch { saved = null; }
+  try { saved = JSON.parse(localStorage.getItem(historyKey()) || 'null'); } catch { saved = null; }
   const ok = saved && Array.isArray(saved.undo) && Array.isArray(saved.redo) && historyFits(saved, edits);
   editHistory.undo = ok ? saved.undo : [];
   editHistory.redo = ok ? saved.redo : [];

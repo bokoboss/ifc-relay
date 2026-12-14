@@ -28,7 +28,9 @@ def test_diagnostics_import_restore_focus_and_stale_selection(page, server, tmp_
     # all use the running application's real routes and components.
     state_store = ProjectStateStore(Path(os.environ["VBB_RUNTIME_DIR"]) / PROJECT_STATE_FILENAME)
     state = state_store.read()
-    seed_build(tmp_path / "build", state, flight.GlobalId)
+    output = state_store.path.parent / "output"
+    output.mkdir(exist_ok=True)
+    seed_build(output / tmp_path.name, state, flight.GlobalId)
     state_store.write(state)
     page.reload()
     page.wait_for_selector("#simulationModeBtn.active", timeout=60000)

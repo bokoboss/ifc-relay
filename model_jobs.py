@@ -28,7 +28,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Callable
 
 # Peak memory per MB of IFC, measured on 109 / 162 / 371 MB models (IFC2X3):
 # opening 5.4-5.8x, tessellating 9.8-13.0x. Rounded up, plus the interpreter.
@@ -37,7 +37,7 @@ BASE_MB = 400
 # Share of physical memory the jobs together may plan to use.
 BUDGET_SHARE = 0.75
 
-LOG_PATH: Path | None = None          # set by the app
+LOG_PATH: Path | Callable[[], Path] | None = None          # set by the app
 
 
 class JobFailed(RuntimeError):
@@ -160,8 +160,9 @@ def _log(entry: dict[str, Any]) -> None:
     if LOG_PATH is None:
         return
     try:
-        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_PATH.open("a", encoding="utf-8") as fh:
+        path = LOG_PATH() if callable(LOG_PATH) else LOG_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass

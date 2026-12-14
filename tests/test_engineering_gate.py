@@ -73,10 +73,10 @@ def client(tmp_path, monkeypatch):
     import app as app_module
     from state_store import ProjectStateStore
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     monkeypatch.setattr(app_module, "build_preflight", lambda base: [])
     return TestClient(app_module.app)
 

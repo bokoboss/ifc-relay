@@ -21,9 +21,9 @@ def ctx(tmp_path, monkeypatch):
     source.write_bytes(b"synthetic-ifc-placeholder")
     sem_dir = tmp_path / "semantic"
     sem_dir.mkdir()
-    monkeypatch.setattr(module, "store", ProjectStateStore(tmp_path / "project.json"))
-    monkeypatch.setattr(module, "SEMANTIC_DIR", sem_dir)
-    monkeypatch.setattr(module, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(module.project(), "store", ProjectStateStore(tmp_path / "project.json"))
+    monkeypatch.setattr(module.project(), "semantic", sem_dir)
+    monkeypatch.setattr(module.project(), "cache", tmp_path / "cache")
     monkeypatch.setattr(module, "prune_semantic_generations", lambda *a, **k: None)
     monkeypatch.setattr(module, "prune_geometry_cache", lambda *a, **k: None)
     state = {
@@ -37,7 +37,7 @@ def ctx(tmp_path, monkeypatch):
         "semantic": None,
         "build": {"status": "not_ready"},
     }
-    module.store.write(state)
+    module.project().store.write(state)
     return module, TestClient(module.app)
 
 
@@ -52,12 +52,12 @@ def _install_semantic_job(module, monkeypatch, *, mutate_inputs):
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         Path(output_path).write_text(json.dumps(payload), encoding="utf-8")
         if mutate_inputs:
-            with module.store.lock:
-                latest = module.store.read()
+            with module.project().store.lock:
+                latest = module.project().store.read()
                 latest["selection"]["overrides"]["changed_during_job"] = "exclude"
                 latest["manual_edits"].append({"id": "E99", "kind": "obstacle",
                     "level_key": 1, "polygon": [[0,0],[1,0],[1,1],[0,1]]})
-                module.store.write(latest)
+                module.project().store.write(latest)
         return None
 
     monkeypatch.setattr(module.model_jobs, "run", complete_job)
@@ -116,11 +116,11 @@ def test_c6_unchanged_generation_returns_ready_and_export_state(ctx, monkeypatch
 
 def test_c6_missing_semantic_file_never_reports_ready(ctx):
     module, client = ctx
-    state = module.store.read()
+    state = module.project().store.read()
     state["semantic"] = {
         "status": "ready", "stale": False, "path": "/tmp/does-not-exist-ifcrelay-semantic.json",
     }
-    module.store.write(state)
+    module.project().store.write(state)
     readiness = client.get("/api/build-readiness").json()
     assert readiness["semantic_export_ready"] is False
     assert readiness["ifc_semantic_mapping_ready"] is False
@@ -134,7 +134,7 @@ def test_current_build_survives_restart_but_not_regeneration_during_build(ctx, m
     artifact.write_bytes(b"first generation")
     semantic_path = module.current_semantic_path_not_stale()
     module.commit_build_status(semantic_path, {"status": "success", "result": {"output_path": str(artifact)}})
-    monkeypatch.setattr(module, "store", ProjectStateStore(module.store.path))
+    monkeypatch.setattr(module.project(), "store", ProjectStateStore(module.project().store.path))
     assert client.get("/api/build/latest/download").content == artifact.read_bytes()
     assert client.get("/api/build-readiness").json()["validation_done"]
     monkeypatch.setattr(module, "build_preflight", lambda *args: [])
@@ -159,12 +159,12 @@ def test_null_revision_cannot_bypass_stale_export_validate_or_build(ctx, monkeyp
     from fastapi import HTTPException
 
     module, client = ctx
-    semantic_path = module.SEMANTIC_DIR / "ready.json"
+    semantic_path = module.project().semantic / "ready.json"
     semantic_path.write_text("{}", encoding="utf-8")
-    state = module.store.read()
+    state = module.project().store.read()
     state["revision"] = None
     state["semantic"] = {"status": "ready", "stale": False, "path": str(semantic_path)}
-    module.store.write(state)
+    module.project().store.write(state)
 
     def unexpected(*args, **kwargs):
         pytest.fail("A stale model reached validation/build work")
@@ -173,7 +173,7 @@ def test_null_revision_cannot_bypass_stale_export_validate_or_build(ctx, monkeyp
     monkeypatch.setattr(module, "build_preflight", unexpected)
     monkeypatch.setattr(module, "build_vissim_model", unexpected)
     assert client.post("/api/selection", json={"global_id": "changed", "status": "exclude"}).status_code == 200
-    assert module.store.read()["revision"] is None
+    assert module.project().store.read()["revision"] is None
     readiness = client.get("/api/build-readiness").json()
     assert readiness["semantic_stale"] is True
     assert readiness["semantic_export_ready"] is False
@@ -187,4 +187,4 @@ def test_null_revision_cannot_bypass_stale_export_validate_or_build(ctx, monkeyp
     with pytest.raises(HTTPException) as error:
         module.commit_build_status(semantic_path, {"status": "success"})
     assert error.value.status_code == 409
-    assert module.store.read()["semantic"]["stale"] is True
+    assert module.project().store.read()["semantic"]["stale"] is True
