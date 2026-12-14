@@ -62,3 +62,11 @@ This is a local CLI increment, not yet an in-app import or automatic feedback lo
 ## A6.1 — qualification script evidence
 
 The updated qualification script records a stage result for geometry validation, build, adapter verification and independent readback. It requires the adapter's actual COM target to match the requested target and both saved topology and adapter readback checks to pass. It records semantic/output hashes, base template/engine hashes in report metadata, and observed HRESULT strings on failure without assigning an unproven COM root cause. The script restores the previous environment selection. PASS is scoped to build/readback, not Q2 GUI opening or Q3/Q4; service pack is unknown until independently recorded. Use an explicitly selected release and its own compatible base template. All reports remain local.
+
+## A6.4.1 — landing rail clearance
+
+A rectangular stair can overlap a retained landing rail solely because the exported end extends beyond the IFC flight. For geometry-derived stairs without an existing corridor treatment, use the measured clear interval between side rails only where the generated strip has supported floor contact. Retain the original source edges and width, direction, run, extension depths and physical rails. The exported corridor can be narrower than the IFC flight. Do not interpret its width as a capacity assessment. An unresolved opposite endpoint stays unresolved.
+
+Compare against a hash-verified no-edit build when the corrected A5.5 manifest and engineering edit history are unavailable. This comparison cannot establish parity with the edited A5.5 export. Keep input identities, edit records, object mappings and real-model results local.
+
+The qualification report now retains the saved output identity, adapter checks and actual target when post-save verification fails, including a nonzero adapter exit. Independent readback remains unattempted in that case.
