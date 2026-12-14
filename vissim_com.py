@@ -15,7 +15,7 @@ import os
 import sys
 
 SUPPORTED_RELEASES = (2026, 2025)          # newest first
-TESTED_RELEASES = (2026, 2025)             # built + reopened + checked by an engineer (2026: 21 Oct 2026)
+TESTED_RELEASES = (2026, 2025)             # historical build/reopen evidence, not current qualification
 VERSION_INDEPENDENT = "Vissim.Vissim"
 
 
@@ -65,6 +65,47 @@ def release_of(prog_id: str | None) -> int | None:
     return int(tail) if tail.isdigit() else None
 
 
+# Model-specific historical evidence, never a claim about this installation.
+_A55_REFERENCE = {
+    2025: {
+        "service_pack": "SP15", "com_startup": "passed",
+        "draft_export": "qualified", "full_building_initialization": "blocked",
+        "pedestrian_movement": "not_run",
+    },
+    2026: {
+        "service_pack": "SP10", "com_startup": "failed",
+        "draft_export": "not_qualified", "full_building_initialization": "not_run",
+        "pedestrian_movement": "not_run",
+    },
+}
+
+
+def qualification_reference(release: int | None) -> dict[str, object] | None:
+    """A5.5 reference by major release; does not infer the installed SP."""
+    row = _A55_REFERENCE.get(release)
+    if row is None:
+        return None
+    return {
+        **row,
+        "release": release,
+        "scope": "A5.5 acceptance model only",
+        "evidence": "https://github.com/bokoboss/ifc-relay/pull/20",
+        "baseline": "d57298773508d425d9ee335779b02f7aae92f7fc",
+    }
+
+
+def build_provenance(actual_prog_id: str, requested_candidates: list[str]) -> dict[str, object]:
+    """Record the successful adapter ProgID, not the requested selection."""
+    release = release_of(actual_prog_id)
+    return {
+        "actual_prog_id": actual_prog_id,
+        "actual_release": release,
+        "requested_candidates": list(requested_candidates),
+        "installed_service_pack": None,
+        "reference_qualification": qualification_reference(release),
+    }
+
+
 def describe() -> dict[str, object]:
     prog_id, how = resolve_prog_id()
     release = release_of(prog_id)
@@ -73,5 +114,7 @@ def describe() -> dict[str, object]:
         "vissim_selection": how,
         "vissim_release": release,
         "vissim_registered_releases": registered_releases(),
-        "vissim_release_tested": release in TESTED_RELEASES if release else None,
+        "vissim_release_tested": release in TESTED_RELEASES if release else None,  # historical legacy field
+        "vissim_installed_service_pack": None,
+        "vissim_reference_qualification": qualification_reference(release),
     }

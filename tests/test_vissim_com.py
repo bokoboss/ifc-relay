@@ -41,3 +41,36 @@ def test_windows_scripts_are_ascii_crlf():
         data = path.read_bytes()
         data.decode("ascii")
         assert b"\n" not in data.replace(b"\r\n", b""), f"{path.name} has LF-only line endings"
+
+
+def test_a55_reference_is_not_installed_service_pack(monkeypatch):
+    _fake(monkeypatch, {"Vissim.Vissim.2025", "Vissim.Vissim.2026"})
+    info = vissim_com.describe()
+    assert info["vissim_release"] == 2026
+    assert info["vissim_installed_service_pack"] is None
+    reference = info["vissim_reference_qualification"]
+    assert reference["service_pack"] == "SP10"
+    assert reference["com_startup"] == "failed"
+    assert reference["draft_export"] == "not_qualified"
+    assert reference["pedestrian_movement"] == "not_run"
+    monkeypatch.setenv("VBB_VISSIM_PROGID", "Vissim.Vissim.2025")
+    reference = vissim_com.describe()["vissim_reference_qualification"]
+    assert reference["service_pack"] == "SP15"
+    assert reference["draft_export"] == "qualified"
+    assert reference["full_building_initialization"] == "blocked"
+    reference["draft_export"] = "incorrect"
+    assert vissim_com.qualification_reference(2025)["draft_export"] == "qualified"
+
+
+def test_actual_build_provenance_records_fallback_and_unknown_alias():
+    candidates = ["Vissim.Vissim.2026", "Vissim.Vissim.2025"]
+    evidence = vissim_com.build_provenance("Vissim.Vissim.2025", candidates)
+    assert evidence["actual_release"] == 2025
+    assert evidence["actual_prog_id"] != evidence["requested_candidates"][0]
+    assert evidence["installed_service_pack"] is None
+    assert evidence["reference_qualification"]["service_pack"] == "SP15"
+    candidates.clear()
+    assert len(evidence["requested_candidates"]) == 2
+    alias = vissim_com.build_provenance("Vissim.Vissim", ["Vissim.Vissim"])
+    assert alias["actual_release"] is None
+    assert alias["reference_qualification"] is None

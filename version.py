@@ -14,7 +14,8 @@ SEMANTIC_SCHEMA_VERSION = "0.6.1"
 # Bump when converter output changes, even if the JSON schema stays compatible.
 SEMANTIC_CONVERTER_VERSION = "a5.4"
 ENGINE_CONTRACT = "Geometry Engine v0.3 (engine/05_geometry_engine_v03.py)"
-SUPPORTED_VISSIM = "PTV Vissim 2025 SP15 and 2026 (both tested; picks the newest installed via COM)"
+SUPPORTED_VISSIM = ("A5.5 reference: 2025 SP15 draft export qualified only; "
+                    "2026 SP10 COM startup failed; installed SP unknown from registration.")
 
 PRODUCT_NAME = "IFC Relay"
 PRODUCT_TAGLINE = "IFC → INPX Model Builder"
