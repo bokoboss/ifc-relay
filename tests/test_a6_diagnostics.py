@@ -110,3 +110,32 @@ def test_cli_creates_only_new_report(artifacts, tmp_path):
     assert main(args) == 2
     assert _sha(report) == original
     assert json.loads(report.read_text(encoding="utf-8"))["schema"] == "a6.diagnostics.1"
+
+
+def test_missing_ground_groups_by_flight_and_end_without_inventing_sources(artifacts):
+    manifest, network, validation, log = artifacts
+    data = json.loads(validation.read_text(encoding="utf-8"))
+    data["object_mapping"]["ramps"].update({
+        "11": {"source_global_id": "flight", "corridor_index": 1},
+        "12": {"source_global_id": "flight", "corridor_index": 2},
+        "13": {"source_global_id": "other"},
+    })
+    _write_json(validation, data)
+    meta = json.loads(manifest.read_text(encoding="utf-8"))
+    meta["validation_report"]["sha256"] = _sha(validation)
+    _write_json(manifest, meta)
+    log.write_text("Warning\tOther warning\n" + "".join(
+        f"Error\tThere must be walkable ground at the {side} of ramp {key}.\n"
+        for side, key in [("start", 12), ("start", 11), ("destination", 11),
+                          ("start", 13), ("start", 55), ("start", 99)]), encoding="utf-8")
+    second = log.with_name(log.stem + "_001.err")
+    second.write_text("Error\tMissing walkable ground at the bottom of stair 11.\n", encoding="utf-8")
+    report = collect_diagnostics(manifest, network, validation, [log, second])
+    summary = report["missing_ground"]
+    assert len(report["findings"]) == 8
+    assert summary["unmapped_finding_indices"] == [5, 6]
+    assert summary["source_endpoints"] == [
+        {"source_global_id": "flight", "end": "start", "stair_keys": [11, 12], "finding_indices": [1, 2, 7]},
+        {"source_global_id": "flight", "end": "end", "stair_keys": [11], "finding_indices": [3]},
+        {"source_global_id": "other", "end": "start", "stair_keys": [13], "finding_indices": [4]},
+    ]

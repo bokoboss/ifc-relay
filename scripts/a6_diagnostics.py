@@ -42,6 +42,28 @@ def _require_hash(expected: Any, actual: str, label: str) -> None:
         raise ValueError(f"{label} SHA-256 mismatch; do not mix build artifacts")
 
 
+def _missing_ground_summary(findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count source ends separately from output corridors and repeated messages."""
+    groups = {}
+    unmapped = []
+    for index, row in enumerate(findings):
+        if row["kind"] != "missing_walkable_ground":
+            continue
+        guid = row["objects"]["stair"].get("source_global_id")
+        if not isinstance(guid, str) or not guid.strip():
+            unmapped.append(index)
+            continue
+        group = groups.setdefault((guid, row["end"]), {
+            "source_global_id": guid, "end": row["end"], "stair_keys": set(), "finding_indices": [],
+        })
+        group["stair_keys"].add(row["stair_key"])
+        group["finding_indices"].append(index)
+    return {
+        "source_endpoints": [{**g, "stair_keys": sorted(g["stair_keys"])} for g in groups.values()],
+        "unmapped_finding_indices": unmapped,
+    }
+
+
 def collect_diagnostics(
     manifest_path: Path, inpx_path: Path, validation_path: Path,
     log_paths: list[Path], *, encoding: str = "auto",
@@ -116,6 +138,7 @@ def collect_diagnostics(
         "logs": logs,
         "finding_counts": dict(Counter(row["severity"] for row in findings)),
         "findings": findings,
+        "missing_ground": _missing_ground_summary(findings),
         "operator_observed_initialization": observed_initialization,
         "initialization_verified": False,
         "simulation_verified": False,

@@ -70,3 +70,9 @@ A rectangular stair can overlap a retained landing rail solely because the expor
 Compare against a hash-verified no-edit build when the corrected A5.5 manifest and engineering edit history are unavailable. This comparison cannot establish parity with the edited A5.5 export. Keep input identities, edit records, object mappings and real-model results local.
 
 The qualification report now retains the saved output identity, adapter checks and actual target when post-save verification fails, including a nonzero adapter exit. Independent readback remains unattempted in that case.
+
+## A6.4.2 — receiving surface review
+
+For missing-ground messages, use the diagnostics report’s missing_ground.source_endpoints list. Each row groups one mapped IFC flight GlobalId and one end. A divided flight can produce several stair_keys. Repeated messages remain traceable through zero-based finding_indices into findings. Inspect unmapped_finding_indices separately. Never infer a source identity from a stair number.
+
+Review the source edge, flight direction, elevation, candidate floor or landing, approach clearance and saved level plus offset together. An overlap with the generated end extension alone does not establish source contact. A level used as a height reference does not establish walkability. Record unsupported ends explicitly and retain the original model when no correction is supported.

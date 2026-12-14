@@ -222,3 +222,24 @@ def test_flight_ending_between_levels_prefers_storey_over_landing_level(tmp_path
     sem = semantic_for(b.write(tmp_path / "pref.ifc"), {u.GlobalId: "include", partial.GlobalId: "include"})
     [conn] = [c for c in sem["vertical_connections"] if c["ifc_global_id"] == partial.GlobalId]
     assert (conn["start_level"], conn["end_level"]) == (1, 2)
+
+
+def test_receiving_level_requires_unambiguous_local_source_contact():
+    from shapely.geometry import box
+    from ifc_vertical_service import match_supported_level
+
+    levels = [{"key": 1, "z": 0.0}, {"key": 2, "z": 3.0}, {"key": 3, "z": 3.0}]
+    floor = {"level_key": 2, "polygon": box(3, 0, 5, 2), "global_id": "floor", "z": 3.0}
+
+    def match(surfaces, z=3.0):
+        return match_supported_level(z, [[3, 0], [3, 2]], levels, surfaces, None, None)
+
+    # A nearby surface within the generated extension cannot replace source edge contact.
+    gap = {**floor, "polygon": box(3.09, 0, 5, 2), "bottom_z": 2.8}
+    assert match([gap])[2]["reason"] == "no_spatial_support"
+    for surfaces in ([floor, {**floor, "level_key": 3}], [{**floor, "level_key": 3}, floor]):
+        assert match([{**v, "bottom_z": 2.8} for v in surfaces])[2]["reason"] == "ambiguous_spatial_support"
+    key, offset, support = match([{**floor, "bottom_z": 2.8}], 3.1)
+    assert key == 2 and abs(offset - .1) < 1e-8 and support["reason"] == "height_mismatch"
+    key, offset, support = match([gap, floor])
+    assert (key, offset, support["status"], support["contact_length_m"]) == (2, 0, "exact", 2)
