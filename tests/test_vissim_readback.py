@@ -66,10 +66,14 @@ def test_qualify_one_builds_with_exactly_that_release(tmp_path, monkeypatch):
     seen = {}
     report_path = tmp_path / "engine_report.json"
     report_path.write_text(json.dumps(REPORT), encoding="utf-8")
+    (tmp_path / "sem.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "x.inpx").write_bytes(b"mock network")
 
     def fake_build(app_dir, root, sem, name):
         seen["prog"] = os.environ.get("VBB_VISSIM_PROGID")
-        return {"output_path": str(tmp_path / "x.inpx"), "report_path": str(report_path)}
+        return {"output_path": str(tmp_path / "x.inpx"), "report_path": str(report_path),
+                "validation": {"vissim_build": {"actual_prog_id": seen["prog"]},
+                               "saved_topology": {"passed": True}, "readback": {"passed": True}}}
 
     monkeypatch.setattr(vissim_build_service, "validate_engine_input",
                         lambda *a: {"build_allowed": True, "severity_counts": {}})
@@ -79,6 +83,10 @@ def test_qualify_one_builds_with_exactly_that_release(tmp_path, monkeypatch):
 
     row = qualify_vissim.qualify_one("Vissim.Vissim.2025", "verification", tmp_path / "sem.json", tmp_path)
     assert row["status"] == "PASS", row
+    assert row["stages"] == dict.fromkeys(("geometry", "build", "adapter_verification", "readback"), "pass")
+    assert row["actual_prog_id"] == "Vissim.Vissim.2025"
+    assert row["initialization"] == row["movement"] == row["gui_opening"] == "not_run"
+    assert row["installed_service_pack"] is None
     assert seen["prog"] == "Vissim.Vissim.2025"                 # no fallback to another release
     assert "VBB_VISSIM_PROGID" not in os.environ                # restored afterwards
 
@@ -90,3 +98,50 @@ def test_qualify_one_builds_with_exactly_that_release(tmp_path, monkeypatch):
     assert "**PASS**" in text and "**SAME**" in text and "1/1" in text
     assert str(tmp_path) not in text                            # redacted: no folder paths
     assert str(tmp_path) not in (tmp_path / "report.json").read_text(encoding="utf-8")
+
+
+
+def test_qualification_failure_keeps_stage_and_restores_explicit_target(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import qualify_vissim
+    import vissim_build_service
+
+    sem = tmp_path / "sem.json"
+    sem.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("VBB_VISSIM_PROGID", "Vissim.Vissim.2025")
+    monkeypatch.setattr(vissim_build_service, "validate_engine_input",
+                        lambda *a: {"build_allowed": True, "severity_counts": {}})
+
+    def broken(*args):
+        assert os.environ["VBB_VISSIM_PROGID"] == "Vissim.Vissim.2026"
+        raise RuntimeError("COM error -2146959355: Server execution failed")
+
+    monkeypatch.setattr(vissim_build_service, "build_vissim_model", broken)
+    row = qualify_vissim.qualify_one("Vissim.Vissim.2026", "verification", sem, tmp_path)
+    assert row["status"] == "FAIL" and row["failure_stage"] == "build"
+    assert row["observed_hresult"] == ["-2146959355"]
+    assert row["stages"]["readback"] == "not_run"
+    assert row["initialization"] == "not_run"
+    assert os.environ["VBB_VISSIM_PROGID"] == "Vissim.Vissim.2025"
+
+
+def test_qualification_rejects_mismatched_target_and_failed_adapter_readback(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import qualify_vissim
+    import vissim_build_service
+
+    sem = tmp_path / "sem.json"
+    sem.write_text("{}", encoding="utf-8")
+    out = tmp_path / "x.inpx"
+    out.write_bytes(b"mock network")
+    monkeypatch.setattr(vissim_build_service, "validate_engine_input",
+                        lambda *a: {"build_allowed": True, "severity_counts": {}})
+    for target, readback in (("Vissim.Vissim.2026", True), ("Vissim.Vissim.2025", False)):
+        monkeypatch.setattr(vissim_build_service, "build_vissim_model",
+                            lambda *a: {"output_path": str(out), "validation": {
+                                "vissim_build": {"actual_prog_id": target},
+                                "saved_topology": {"passed": True}, "readback": {"passed": readback}}})
+        row = qualify_vissim.qualify_one("Vissim.Vissim.2025", "verification", sem, tmp_path)
+        assert row["status"] == "FAIL" and row["failure_stage"] == "adapter_verification"
+        assert row["stages"]["readback"] == "not_run"
+        assert row["initialization"] == "not_run"
