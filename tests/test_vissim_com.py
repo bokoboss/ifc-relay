@@ -43,7 +43,7 @@ def test_windows_scripts_are_ascii_crlf():
         assert b"\n" not in data.replace(b"\r\n", b""), f"{path.name} has LF-only line endings"
 
 
-def test_a55_reference_is_not_installed_service_pack(monkeypatch):
+def test_a6_reference_is_not_installed_service_pack(monkeypatch):
     _fake(monkeypatch, {"Vissim.Vissim.2025", "Vissim.Vissim.2026"})
     info = vissim_com.describe()
     assert info["vissim_release"] == 2026
@@ -58,6 +58,8 @@ def test_a55_reference_is_not_installed_service_pack(monkeypatch):
     assert reference["service_pack"] == "SP15"
     assert reference["draft_export"] == "qualified"
     assert reference["full_building_initialization"] == "blocked"
+    assert reference["pedestrian_movement"] == "observed_on_test_copies"
+    assert (reference["draft_models"], reference["initialized_models"], reference["ambulatory_routes"]) == (4, 3, 2)
     reference["draft_export"] = "incorrect"
     assert vissim_com.qualification_reference(2025)["draft_export"] == "qualified"
 

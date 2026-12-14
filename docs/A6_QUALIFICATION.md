@@ -1,11 +1,11 @@
 # Phase A6 — Qualification and Simulation Readiness
 
-**Status:** implementation in progress; Windows qualification and independent acceptance pending.
+**Status:** [A6.7 closure review](A6_CLOSURE.md) prepared for draft PR #21. Viswalk 2025 SP15 reached Q2 on four models, Q3 on three and Q4 on two ambulatory routes in test copies. Independent acceptance remains pending.
 
 Baseline: [main d572987](https://github.com/bokoboss/ifc-relay/commit/d57298773508d425d9ee335779b02f7aae92f7fc).
 Evidence: [PR #20](https://github.com/bokoboss/ifc-relay/pull/20), [post-merge CI](https://github.com/bokoboss/ifc-relay/actions/runs/48250229116).
 
-## A6.0 — recorded baseline
+## A6.0 — historical A5.5 baseline
 
 A5.5 reports no-edit parity with A4.2.1, 46/46 landings, 57 source flights, 59 emitted stairs and zero Geometry Engine errors. A verified correction reduced obstructed flights from four to three. Readback matched 26 levels, 48 areas, 642 obstacles and 59 stairs. These are reported model-specific results, not new measurements.
 
@@ -29,7 +29,7 @@ Historical 2026 tests do not qualify the current service pack or model. Registra
 | A6.6 | Movement smoke test | Observe same-floor and intended multi-level movement reaching destination; not merely simulation start |
 | A6.7 | Independent review | Exact-head CI, local migration, residual blockers and qualified scope before merge |
 
-Internal qualification vocabulary: Q1 = Geometry Engine validated; Q2 = draft build + matching readback + engineer GUI opening; Q3 = observed initialization on exact network and scope; Q4 = observed intended movement; Q5 = engineer acceptance for study-specific demand, routing, geometry and assumptions. Not a PTV certification. Pre-build readiness is a prediction, not Q3. An empty log is not evidence of a pass.
+Internal qualification vocabulary: Q1 = Geometry Engine validated; Q2 = draft build + matching readback + visible GUI opening (window title and process recorded); Q3 = observed initialization on exact network and scope; Q4 = observed intended movement; Q5 = engineer acceptance for study-specific demand, routing, geometry and assumptions. Not a PTV certification. Pre-build readiness is a prediction, not Q3. An empty log is not evidence of a pass.
 
 ## Windows evidence and benchmark protocol
 

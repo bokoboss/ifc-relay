@@ -142,12 +142,12 @@ openBuildFolderBtn.addEventListener('click', async () => {
 // falling back to the next release if that one will not start.
 function vissimQualificationText(reference) {
   if (reference?.draft_export === 'qualified') {
-    return `A5.5: ${reference.release} ${reference.service_pack} ผ่าน Draft Export เท่านั้น (ไม่ทราบ SP ที่ติดตั้ง)`;
+    return `A6: ${reference.release} ${reference.service_pack} ส่งออกได้ ${reference.draft_models} โมเดล เริ่มจำลองได้ ${reference.initialized_models} โมเดล คนเดินถึงปลายทาง ${reference.ambulatory_routes} เส้นทางในสำเนาทดสอบ (ไม่ทราบ SP ที่ติดตั้ง)`;
   }
   if (reference?.com_startup === 'failed') {
-    return `A5.5: ${reference.release} ${reference.service_pack} เปิด COM ไม่สำเร็จ (ไม่ทราบ SP ที่ติดตั้ง)`;
+    return `A6: ${reference.release} ${reference.service_pack} เปิด COM ไม่สำเร็จ (ไม่ทราบ SP ที่ติดตั้ง)`;
   }
-  return 'ยังไม่มีผลตรวจรับ A5.5 สำหรับรุ่นที่เลือก';
+  return 'ยังไม่มีผลทดสอบ A6 สำหรับรุ่นที่เลือก';
 }
 
 async function renderVissimChoice() {

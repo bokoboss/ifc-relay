@@ -66,11 +66,12 @@ def release_of(prog_id: str | None) -> int | None:
 
 
 # Model-specific historical evidence, never a claim about this installation.
-_A55_REFERENCE = {
+_A6_REFERENCE = {
     2025: {
         "service_pack": "SP15", "com_startup": "passed",
         "draft_export": "qualified", "full_building_initialization": "blocked",
-        "pedestrian_movement": "not_run",
+        "pedestrian_movement": "observed_on_test_copies",
+        "draft_models": 4, "initialized_models": 3, "ambulatory_routes": 2,
     },
     2026: {
         "service_pack": "SP10", "com_startup": "failed",
@@ -81,15 +82,16 @@ _A55_REFERENCE = {
 
 
 def qualification_reference(release: int | None) -> dict[str, object] | None:
-    """A5.5 reference by major release; does not infer the installed SP."""
-    row = _A55_REFERENCE.get(release)
+    """A6 reference by major release; does not infer the installed SP."""
+    row = _A6_REFERENCE.get(release)
     if row is None:
         return None
     return {
         **row,
         "release": release,
-        "scope": "A5.5 acceptance model only",
-        "evidence": "https://github.com/bokoboss/ifc-relay/pull/20",
+        "scope": "A6 tested inputs only, full_building_initialization refers to the large model",
+        "evidence": "https://github.com/bokoboss/ifc-relay/pull/21",
+        "qualification_head": "b09113de44685d3193b3888e1aef53affef0b8a6",
         "baseline": "d57298773508d425d9ee335779b02f7aae92f7fc",
     }
 

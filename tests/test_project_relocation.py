@@ -94,8 +94,8 @@ def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
     artifact = state_file.parent / "previous.inpx"
     artifact.write_bytes(b"previous generation")
     old["upload"]["path"] = str(source)
-    old["semantic"].update(path=str(draft), converter_version="previous")
-    old["build"] = {"status": "success", "validation": {"build_allowed": True},
+    old["semantic"].update(path=str(draft), converter_version="a5.4")
+    old["build"] = {"status": "success", "semantic_path": str(draft), "validation": {"build_allowed": True},
                     "result": {"output_path": str(artifact)}}
     state_file.write_text(json.dumps(old))
     monkeypatch.setattr(app, "store", ProjectStateStore(state_file))
@@ -105,6 +105,8 @@ def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
         restored = client.get("/api/project").json()
         assert restored["build"]["status"] == "historical"
         assert "validation" not in restored["build"]
+        assert restored["semantic"]["stale"]
+        assert restored["manual_edits"][0]["polygon"] == old["manual_edits"][0]["polygon"]
     assert artifact.read_bytes() == b"previous generation"
 
 

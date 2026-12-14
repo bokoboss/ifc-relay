@@ -2,13 +2,13 @@
 
 **IFC → INPX Model Builder.** Review geometry, refine pedestrian areas, and build an INPX network for PTV Viswalk.
 
-> IFC Relay (formerly *Viswalk BIM Builder*) is an independent tool. It is not made, endorsed or supported by PTV Group; PTV, Vissim and Viswalk are trademarks of their owner. It works with a licensed PTV Vissim/Viswalk 2025 or 2026 on the same computer.
+> IFC Relay (formerly *Viswalk BIM Builder*) is an independent tool. It is not made, endorsed or supported by PTV Group; PTV, Vissim and Viswalk are trademarks of their owner. Building requires a local licensed installation. A6 qualification covers Viswalk 2025 SP15 only.
 
 **ภาษาไทย:** เครื่องมือช่วยเปลี่ยนแบบอาคาร/BIM ให้เป็นโมเดลเรขาคณิตสำหรับ PTV Viswalk ลดการขึ้นโมเดลซ้ำ โดยให้วิศวกรตรวจสอบและเลือกองค์ประกอบก่อนสร้างโมเดล ไม่ใช่ระบบแปลงไฟล์อัตโนมัติที่รับรองความถูกต้องโดยไม่ต้องตรวจ
 
 > **Status:** v0.6.0 — supervised engineering pilot. Local-first, Windows-based Vissim/Viswalk integration. Not an official PTV product or a standalone production release.
 >
-> [A5.5 acceptance](https://github.com/bokoboss/ifc-relay/pull/20): draft export qualified on Viswalk 2025 SP15 for the tested model only; full-building initialization blocked; simulation not run. Viswalk 2026 SP10 failed at COM startup. Registration and historical tests do not qualify the installed Service Pack. See [Phase A6](docs/A6_QUALIFICATION.md).
+> [A6 qualification review](docs/A6_CLOSURE.md) — Viswalk 2025 SP15 passed draft export and readback on four tested models and initialization on three. Two ambulatory routes reached their destinations on separate test copies. The large model remains blocked at initialization. Viswalk 2026 SP10 crashed at COM startup. Regenerate older semantic drafts before building.
 >
 > *Orchestrated by **KITTIPAT TANGITTINUNT**.*
 
@@ -72,7 +72,7 @@ For product goals, scope, feature maturity and roadmap, see **[Product Vision & 
 ## Outputs
 
 - Reviewed semantic/engine-facing geometry JSON.
-- Locally generated Vissim/Viswalk `.inpx` (requires licensed Vissim 2025 or 2026 and a local `base_empty.inpx`).
+- Locally generated Vissim/Viswalk `.inpx` (requires licensed Vissim, tested on 2025 SP15 and a local `base_empty.inpx`).
 - Validation results, model-building report, and build log.
 
 ## Architecture and boundaries
@@ -94,7 +94,7 @@ One copy of the app holds **one project for one engineer** (state in `runtime\`)
 
 ## Quick start on Windows (no .exe)
 
-Requires Windows 10/11, internet for the first install, and Python 3.10-3.13 (the installer can install Python 3.12 with `winget` if none is found). `Build Viswalk` additionally needs a licensed PTV Vissim 2025 or 2026.
+Requires Windows 10/11, internet for the first install, and Python 3.10-3.13 (the installer can install Python 3.12 with `winget` if none is found). `Build Viswalk` additionally needs licensed PTV Vissim with Viswalk. Use 2025 SP15 to match the tested environment.
 
 1. Download the repository ZIP (or `git clone`) and extract it anywhere, e.g. `C:\Tools\ifc-relay`.
 2. Copy `base_empty.inpx` (an empty network saved from the Vissim release you build with) into the `local\` folder (created by step 3), or pass it to the installer: `install.bat -BaseNetworkPath D:\proj\base_empty.inpx`. The Geometry Engine is bundled in `engine\`; `-EnginePath` copies an override into `local\`.
@@ -106,8 +106,8 @@ Requires Windows 10/11, internet for the first install, and Python 3.10-3.13 (th
 
 ```bat
 qualify_vissim.bat                                        &REM every registered release
-qualify_vissim.bat -Release 2026                          &REM one release
-qualify_vissim.bat -Ifc "D:\Models\building.ifc" -Redact  &REM also a real IFC; report without names/paths
+qualify_vissim.bat -Release 2025                          &REM one release
+qualify_vissim.bat -Ifc "D:\Models\building.ifc" -Redact  &REM also a real IFC; keep reports private even with redaction
 ```
 
 For each release it builds the verification model (and the real IFC, stairs included) with that release only, reopens the `.inpx` in the same release and reads back every level, area, obstacle and ramp/stair through COM (`vissim_readback.py`). Each must match what the Geometry Engine reported creating (level, height, z offsets within 1 mm). With two releases the read-backs are also compared with each other. Result: `output\qualify_<time>\report.md` and `report.json`. A PASS says the file holds what was built; an engineer still looks at the model in Viswalk.
@@ -193,9 +193,9 @@ Browser tests (Playwright + Chromium, `VBB_E2E=1`) cover the workflow and compar
 | | |
 | --- | --- |
 | App | 0.6.0 (`version.py`) |
-| Pedestrian-model (semantic) schema | 0.6.0 |
+| Pedestrian-model (semantic) schema | 0.6.1 |
 | Geometry Engine contract | v0.3 (`engine/05_geometry_engine_v03.py`) |
-| Vissim | 2025/2026 COM candidates; A5.5 reference: 2025 SP15 draft export only, 2026 SP10 COM startup failed. The build uses the newest installed release and falls back to the next one if it will not start; pick a release in the Engine menu or set `VBB_VISSIM_PROGID`. Registration does not identify SP. Actual build ProgID is recorded separately from the requested candidates. |
+| Vissim | 2025/2026 COM candidates; [A6 results](docs/A6_CLOSURE.md) cover 2025 SP15 only. 2026 SP10 crashed at COM startup. The build uses the newest installed release and falls back to the next one if it will not start; pick a release in the Engine menu or set `VBB_VISSIM_PROGID`. Registration does not identify SP. Actual build ProgID is recorded separately from the requested candidates. |
 
 The app reports these in *Engine ในเครื่อง* and writes them into every build manifest.
 
