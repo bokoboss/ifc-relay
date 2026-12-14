@@ -8,6 +8,8 @@
 
 > **Status:** v0.6.0 — supervised engineering pilot. Local-first, Windows-based Vissim/Viswalk integration. Not an official PTV product or a standalone production release.
 >
+> [A5.5 acceptance](https://github.com/bokoboss/ifc-relay/pull/20): draft export qualified on Viswalk 2025 SP15 for the tested model only; full-building initialization blocked; simulation not run. Viswalk 2026 SP10 failed at COM startup. Registration and historical tests do not qualify the installed Service Pack. See [Phase A6](docs/A6_QUALIFICATION.md).
+>
 > *Orchestrated by **KITTIPAT TANGITTINUNT**.*
 
 ## What are we building?
@@ -193,7 +195,7 @@ Browser tests (Playwright + Chromium, `VBB_E2E=1`) cover the workflow and compar
 | App | 0.6.0 (`version.py`) |
 | Pedestrian-model (semantic) schema | 0.6.0 |
 | Geometry Engine contract | v0.3 (`engine/05_geometry_engine_v03.py`) |
-| Vissim | 2025 SP15 and 2026 tested (build, reopen in Viswalk, areas/stairs/walls checked). The build uses the newest installed release and falls back to the next one if it will not start; pick a release in the Engine menu or set `VBB_VISSIM_PROGID` |
+| Vissim | 2025/2026 COM candidates; A5.5 reference: 2025 SP15 draft export only, 2026 SP10 COM startup failed. The build uses the newest installed release and falls back to the next one if it will not start; pick a release in the Engine menu or set `VBB_VISSIM_PROGID`. Registration does not identify SP. Actual build ProgID is recorded separately from the requested candidates. |
 
 The app reports these in *Engine ในเครื่อง* and writes them into every build manifest.
 

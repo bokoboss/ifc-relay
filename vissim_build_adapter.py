@@ -273,7 +273,7 @@ def main() -> int:
     # Talk to whichever supported Vissim release is installed (2026, 2025 ...).
     # A release that is installed but will not start (licence, first-run dialog,
     # broken registration) is skipped for the next one, unless the engineer chose one.
-    from vissim_com import candidates
+    from vissim_com import build_provenance, candidates
     progs = candidates()
     if not progs:
         raise RuntimeError('No PTV Vissim COM server is registered on this computer (Vissim 2025/2026 not found).')
@@ -289,6 +289,7 @@ def main() -> int:
         raise RuntimeError(f'Vissim build returned without output file: {output_path}')
     if not report_path.exists():
         raise RuntimeError(f'Geometry Engine report missing: {report_path}')
+    validation['vissim_build'] = build_provenance(prog_id, progs)
     _check_saved_network(output_path, report_path, prog_id, validation)
     validation_output.write_text(json.dumps(validation, indent=2, ensure_ascii=False), encoding="utf-8")
     if not validation["build_allowed"]:

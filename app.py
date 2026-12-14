@@ -1583,7 +1583,11 @@ def write_build_manifest(result: dict[str, Any], gate: dict[str, Any], validatio
                            "schema_version": info.get("schema_version") or semantic_model.get("schema_version")},
         "output_inpx_sha256": _sha(out),
         "geometry_engine": {"file": engine_path().name, "sha256": _sha(engine_path())},
+        # Selection can differ from the successful adapter ProgID after fallback.
         "vissim": vissim_describe(),
+        "vissim_build": validation.get("vissim_build"),
+        "validation_report": {"file": Path(result["validation_path"]).name,
+                              "sha256": _sha(Path(result["validation_path"]))} if result.get("validation_path") else None,
         "manual_edits": [{**e, "status": (info.get("manual_edits_status") or {}).get(str(e.get("id")))}
                          for e in info.get("manual_edits", [])],
         "engineering_edits": [
