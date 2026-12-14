@@ -309,12 +309,12 @@ function focusIdentity(target) {
   if (target.kind === 'source') {
     if (!v.hasSource(target.guid)) {
       setMessage(`ยังไม่ได้โหลด ${target.guid} ใน 3D · เปิดชั้นหรือประเภทขององค์ประกอบนี้ในแผงซ้ายแล้วลองอีกครั้ง หรือค้นด้วย GlobalId ใน Viswalk`);
-      return;
+      return false;
     }
     document.getElementById('sourceModeBtn').click();
     v.showSource(target.guid);
     setMessage(`แสดง ${target.guid} ในโมเดลต้นฉบับ`);
-    return;
+    return true;
   }
   if (target.kind === 'zone') {
     if (!v.isPlan()) document.getElementById('planModeBtn').click();
@@ -627,6 +627,7 @@ validateBtn.addEventListener('click', async () => {
   try {
     const result = await api('/api/validate', { method: 'POST' });
     renderValidation(result);
+    refreshDiagnostics();
     const gate = await refreshGate();
     dock.select((result.severity_counts?.error || 0) ? 'build' : 'checks');
     const c = result.severity_counts || {};

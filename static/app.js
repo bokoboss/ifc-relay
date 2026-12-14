@@ -227,9 +227,10 @@ async function api(url, options = {}) {
   let response;
   if (desktopMode) {
     const bridge = await desktopReady;
-    const result = url === '/api/import'
-      ? await bridge.import_ifc(options.carrySelection)
-      : await bridge.request(options.method || 'GET', url, options.body ?? null);
+    let result;
+    if (url === '/api/import') result = await bridge.import_ifc(options.carrySelection);
+    else if (options.viswalkSelection) result = await bridge.import_viswalk_logs(...options.viswalkSelection);
+    else result = await bridge.request(options.method || 'GET', url, options.body ?? null);
     if (result === null) return null;  // Native file dialog cancelled.
     if (result.fileUrl) {
       try {
@@ -280,7 +281,10 @@ async function readApiResponse(response) {
 let workflowTimer = null;
 function scheduleWorkflowRefresh() {
   clearTimeout(workflowTimer);
-  workflowTimer = setTimeout(refreshWorkflowState, 250);
+  workflowTimer = setTimeout(async () => {
+    await refreshWorkflowState();
+    refreshDiagnostics();
+  }, 250);
 }
 
 async function refreshWorkflowState() {
@@ -409,7 +413,10 @@ function setExportReady(ready) {
     currentGate = null;
     document.getElementById('gateSection')?.classList.add('hidden');
   }
-  if (!ready) setBuildOutputReady(false);
+  if (!ready) {
+    setBuildOutputReady(false);
+    clearDiagnostics();
+  }
 }
 
 // The pedestrian model no longer matches the selection: block validate/build and

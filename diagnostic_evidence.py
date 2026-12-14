@@ -64,6 +64,7 @@ def collect_diagnostics_from_bytes(
     manifest_path: Path, inpx_path: Path, validation_path: Path,
     logs_input: list[tuple[str, bytes]], *, encoding: str = "auto",
     observed_initialization: str = "unknown",
+    max_records: int | None = None,
 ) -> dict[str, Any]:
     """Read trusted build artifacts and parse explicitly supplied log bytes.
 
@@ -115,7 +116,8 @@ def collect_diagnostics_from_bytes(
         # Do not silently replace undecodable characters; the operator can
         # select an explicit encoding for a legacy/localized log.
         log_sha = hashlib.sha256(raw).hexdigest()
-        rows = parse_log(raw.decode(codec, errors="strict"), mapping)
+        limit = None if max_records is None else max_records - len(findings)
+        rows = parse_log(raw.decode(codec, errors="strict"), mapping, max_records=limit)
         logs.append({
             "file": name, "sha256": log_sha, "encoding": codec,
             "record_count": len(rows), "association": "operator_selected_unverified",

@@ -27,6 +27,10 @@ Pilot the real import→review→build→Viswalk feedback workflow. Profile smal
 
 2025 SP15 is the qualified environment. No 2026 startup work, speculative YL_18 endpoint repairs, wheelchair/evacuation qualification, additional input formats or independent simulation engine. Advanced revision comparison, packaging redesign and major performance work are deferred unless actual use justifies them.
 
-## Initial implementation
+## Using A7.1
 
-`diagnostic_evidence.py` is the shared, read-only evidence collector; `scripts/a6_diagnostics.py` remains the CLI wrapper. The shared collector accepts log names/bytes rather than uploaded paths, keeps the A6 report schema, and does not establish log origin or qualification. The application must enforce the input limits, stale/current identity checks, persistence and UI requirements above. This is not yet a complete A7.1 implementation.
+After building an INPX and running it in Viswalk, open the Build tab and expand the Viswalk results. Select the encoding, record the observed initialization outcome, and choose the matching `.err` files from that run. The filenames must match the INPX stem, with an optional numbered suffix. Web and Desktop accept up to eight logs, 1 MiB per file, 4 MiB total, and 20,000 records. The operator establishes the run and log provenance.
+
+The panel lists severity, mapped source objects and grouped stair endpoints. An exact match to a current Workbench endpoint opens its existing 2D inspection and approval flow. Select a mapped source to inspect it in the IFC viewer. Q1 reports Geometry Engine validation. Q2 lists the saved draft, topology and adapter readback evidence and stays unassessed without evidence of visible GUI opening. The initialization observation remains separate from Q3 and Q4.
+
+The app stores the latest imported report in `viswalk_diagnostics.json` alongside the local project state (normally under `runtime/`). Its binding covers the source, semantic generation, manifest, INPX and validation report. Changes to the current build make the previous report historical. The CLI still uses the same collector for local diagnostic exports.

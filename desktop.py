@@ -97,6 +97,37 @@ class DesktopBridge:
                 return json_response(error.status_code, {"detail": error.detail})
         return json_response(200, result)
 
+    def import_viswalk_logs(self, token, encoding, observed_initialization):
+        """Select files natively; never accept a filesystem path from JavaScript."""
+        from fastapi import HTTPException
+        from app import import_viswalk_logs
+        from build_diagnostics import MAX_LOGS, MAX_LOG_BYTES, MAX_TOTAL_LOG_BYTES
+
+        with self._working():
+            paths = self._window.create_file_dialog(
+                webview.FileDialog.OPEN, allow_multiple=True, file_types=("Viswalk logs (*.err)",),
+            )
+            if not paths:
+                return None
+            if len(paths) > MAX_LOGS:
+                return json_response(400, {"detail": f"Select up to {MAX_LOGS} Viswalk logs."})
+            logs = []
+            remaining = MAX_TOTAL_LOG_BYTES
+            try:
+                for filename in paths:
+                    path = Path(filename)
+                    with path.open("rb") as source:
+                        data = source.read(min(remaining, MAX_LOG_BYTES) + 1)
+                    if len(data) > min(remaining, MAX_LOG_BYTES):
+                        return json_response(413, {"detail": "Viswalk log selection is too large."})
+                    logs.append((path.name, data))
+                    remaining -= len(data)
+                return json_response(200, import_viswalk_logs(token, encoding, observed_initialization, logs))
+            except HTTPException as error:
+                return json_response(error.status_code, {"detail": error.detail})
+            except OSError:
+                return json_response(400, {"detail": "Could not read the selected Viswalk logs."})
+
     def request(self, method, path, body=None):
         if not isinstance(path, str):
             return json_response(404, {"detail": "Not Found"})

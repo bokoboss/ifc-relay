@@ -20,7 +20,7 @@ def _end(text):
     return "start" if text.lower() in {"bottom", "start"} else "end"
 
 
-def parse_log(text, mapping=None):
+def parse_log(text, mapping=None, *, max_records=None):
     """Parse English Viswalk messages and preserve every nonblank original line."""
     mapping = mapping or {}
 
@@ -33,6 +33,8 @@ def parse_log(text, mapping=None):
         parts = raw.lstrip("\ufeff").split("\t")
         if not raw.strip("\ufeff \t"):
             continue
+        if max_records is not None and len(rows) >= max_records:
+            raise ValueError("Too many Viswalk log records.")
         prefix = parts[0].strip().lower()
         severity = prefix if prefix in _SEVERITIES and len(parts) > 1 else "unknown"
         message = parts[1].strip() if severity != "unknown" else raw.lstrip("\ufeff").strip()

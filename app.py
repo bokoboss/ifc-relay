@@ -9,14 +9,22 @@ import sys
 import time
 import threading
 import uuid
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile as MultipartFile
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.concurrency import run_in_threadpool
+
+from build_diagnostics import (ENCODINGS, MAX_LOG_BYTES, MAX_LOGS, MAX_RECORDS, MAX_TOTAL_LOG_BYTES,
+                               qualification, verify_diagnostic_build)
+from diagnostic_evidence import collect_diagnostics_from_bytes
 
 from engineering_edits import (EditContext, EndpointBindCreate, EngineeringCreate, bind_confirmation, digest,
                                edit_problem, edits_conflict, is_engineering)
@@ -89,6 +97,8 @@ async def revalidate_static(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/static/") or request.url.path == "/":
         response.headers["Cache-Control"] = "no-cache"
+    if request.url.path == "/api/build/diagnostics":
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -121,6 +131,7 @@ def state_transaction(func):
 
 # One Vissim build at a time: two COM builds would fight over the same Vissim.
 BUILD_LOCK = threading.Lock()
+SEMANTIC_LOCK = threading.Lock()
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -962,6 +973,15 @@ def bulk_update_stairs(update: StairBulkUpdate) -> dict[str, Any]:
 
 @app.post("/api/ifc/semantic")
 def generate_ifc_semantic() -> dict[str, Any]:
+    if not SEMANTIC_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Pedestrian model generation is already running.")
+    try:
+        return _generate_ifc_semantic()
+    finally:
+        SEMANTIC_LOCK.release()
+
+
+def _generate_ifc_semantic() -> dict[str, Any]:
     state = store.read()
     path = current_upload_or_404(state)
     if path.suffix.lower() != ".ifc":
@@ -1611,6 +1631,7 @@ def write_build_manifest(result: dict[str, Any], gate: dict[str, Any], validatio
     path = out.with_name(stem + "_build_manifest.json")
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     result["manifest_path"] = str(path)
+    result["manifest_sha256"] = file_sha256(path)
     checklist = out.with_name(stem + "_viswalk_checklist.md")
     checklist.write_text(checklist_markdown(gate, str(upload.get("original_name")), out.name, manifest["built_at"]),
                          encoding="utf-8")
@@ -1736,6 +1757,159 @@ def _build_current_semantic_in_vissim() -> dict[str, Any]:
         "validation_url": "/api/build/latest/validation",
         "log_url": "/api/build/latest/log",
     }
+
+
+@contextmanager
+def diagnostic_transaction():
+    """Exclude active builds and generation during snapshots and publication."""
+    # Both jobs must read the project under this lock before touching artifacts.
+    with store.lock:
+        if BUILD_LOCK.locked():
+            raise HTTPException(409, "Wait for the Viswalk build to finish.")
+        if SEMANTIC_LOCK.locked():
+            raise HTTPException(409, "Wait for pedestrian model generation to finish.")
+        yield
+
+
+def _diagnostic_store() -> ProjectStateStore:
+    return ProjectStateStore(store.path.with_name("viswalk_diagnostics.json"))
+
+
+def _diagnostic_snapshot(state: dict):
+    if (state.get("build") or {}).get("status") != "success":
+        return None, None
+    try:
+        return verify_diagnostic_build(state), None
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return None, "A matching current Viswalk build and validation report are required."
+
+
+def _diagnostic_token(build, saved: dict) -> str:
+    # Compare-and-swap also rejects a second import from the same picker state.
+    return digest([build.identity, saved.get("id")])
+
+
+def _diagnostic_view(state: dict, build, saved: dict, problem: str | None = None) -> dict:
+    build_state = state.get("build") or {}
+    validation = (build.validation_data if build else
+                  (build_state.get("validation") or {}) if build_state.get("status") == "validated" else {})
+    report = None
+    if build and saved.get("identity") == build.identity:
+        candidate = saved.get("report")
+        if candidate and saved.get("report_sha256") == digest(candidate):
+            report = candidate
+    return {
+        "generation": Path(generation).name if (generation := (state.get("semantic") or {}).get("path")) else None,
+        "network": build.inpx.name if build else None,
+        "import_token": _diagnostic_token(build, saved) if build else None,
+        "unavailable_reason": problem,
+        "report_state": "current" if report else "historical" if saved.get("id") else "none",
+        "qualification": qualification(validation, build is not None),
+        "operator_observation": report["operator_observed_initialization"] if report else None,
+        "report": report,
+    }
+
+
+@app.get("/api/build/diagnostics")
+def get_build_diagnostics() -> dict[str, Any]:
+    with diagnostic_transaction():
+        state = store.read()
+        build, problem = _diagnostic_snapshot(state)
+        return _diagnostic_view(state, build, _diagnostic_store().read(), problem)
+
+
+def import_viswalk_logs(token: str, encoding: str, observed_initialization: str,
+                        logs: list[tuple[str, bytes]]) -> dict[str, Any]:
+    if not 1 <= len(logs) <= MAX_LOGS:
+        raise HTTPException(400, f"Select between 1 and {MAX_LOGS} Viswalk logs.")
+    if (sum(len(raw) for _, raw in logs) > MAX_TOTAL_LOG_BYTES
+            or any(len(raw) > MAX_LOG_BYTES for _, raw in logs)):
+        raise HTTPException(413, "Viswalk logs may be up to 1 MiB each and 4 MiB in total.")
+    if not isinstance(encoding, str) or encoding not in ENCODINGS:
+        raise HTTPException(400, "Unsupported Viswalk log encoding.")
+    if not isinstance(observed_initialization, str):
+        raise HTTPException(400, "Invalid operator observation.")
+    if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{64}", token):
+        raise HTTPException(409, "Refresh the current build before selecting logs.")
+    if any(len(name) > 255 or "/" in name or "\\" in name for name, _ in logs):
+        raise HTTPException(400, "Expected Viswalk log filenames.")
+
+    def checked_snapshot():
+        state = store.read()
+        build, problem = _diagnostic_snapshot(state)
+        if not build:
+            raise HTTPException(409, problem or "A current Viswalk build is required.")
+        if _diagnostic_token(build, _diagnostic_store().read()) != token:
+            raise HTTPException(409, "Build or diagnostic evidence changed. Select the logs again.")
+        return state, build
+
+    with diagnostic_transaction():
+        _, initial = checked_snapshot()
+    try:
+        report = collect_diagnostics_from_bytes(
+            initial.manifest, initial.inpx, initial.validation, logs,
+            encoding=encoding, observed_initialization=observed_initialization, max_records=MAX_RECORDS,
+        )
+        report_sha = digest(report)
+    except UnicodeError as exc:
+        raise HTTPException(400, "Could not decode a Viswalk log with the selected encoding.") from exc
+    except ValueError as exc:
+        # If parsing failed because artifacts changed, surface the stale build.
+        with diagnostic_transaction():
+            checked_snapshot()
+        raise HTTPException(400, str(exc)) from exc
+    except (OSError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, "Build artifacts are missing or invalid.") from exc
+
+    with diagnostic_transaction():
+        state, current = checked_snapshot()
+        if (not all(proof.still_valid() for proof in initial.proofs)
+                or report["manifest_sha256"] != current.identity["manifest_sha256"]
+                or report["inpx"]["sha256"] != current.identity["inpx_sha256"]
+                or report["validation"]["sha256"] != current.identity["validation_sha256"]):
+            raise HTTPException(409, "Build artifacts changed during log import.")
+        saved = {"id": uuid.uuid4().hex, "identity": current.identity, "report": report,
+                 "report_sha256": report_sha}
+        _diagnostic_store().write(saved)
+        return _diagnostic_view(state, current, saved)
+
+
+@app.post("/api/build/diagnostics")
+async def upload_viswalk_logs(request: Request) -> dict[str, Any]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(415, "Select Viswalk logs as multipart files.")
+
+    limit = MAX_TOTAL_LOG_BYTES + 64 * 1024  # Multipart headers and small form fields.
+    oversized = False
+
+    async def bounded_stream():
+        nonlocal oversized
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > limit:
+                oversized = True
+                # The multipart parser closes partially uploaded temporary files.
+                raise MultiPartException("Viswalk log upload is too large.")
+            yield chunk
+
+    try:
+        form = await MultiPartParser(request.headers, bounded_stream(), max_files=MAX_LOGS,
+                                     max_fields=3, max_part_size=1024).parse()
+    except MultiPartException as exc:
+        raise HTTPException(413 if oversized else 400, exc.message) from exc
+    try:
+        files = form.getlist("logs")
+        if not files or any(not isinstance(file, MultipartFile) for file in files):
+            raise HTTPException(400, "Select one or more Viswalk log files.")
+        fields = [form.get("token", ""), form.get("encoding", "auto"),
+                  form.get("observed_initialization", "unknown")]
+        if any(not isinstance(field, str) for field in fields):
+            raise HTTPException(400, "Invalid Viswalk import fields.")
+        logs = [(file.filename or "", await file.read(MAX_LOG_BYTES + 1)) for file in files]
+    finally:
+        await form.close()
+    return await run_in_threadpool(import_viswalk_logs, *fields, logs)
 
 
 @app.get("/api/build/latest/download")
