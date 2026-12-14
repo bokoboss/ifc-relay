@@ -1,0 +1,48 @@
+# Phase A6 — Qualification and Simulation Readiness
+
+**Status:** implementation in progress; Windows qualification and independent acceptance pending.
+
+Baseline: [main d572987](https://github.com/bokoboss/ifc-relay/commit/d57298773508d425d9ee335779b02f7aae92f7fc).
+Evidence: [PR #20](https://github.com/bokoboss/ifc-relay/pull/20), [post-merge CI](https://github.com/bokoboss/ifc-relay/actions/runs/48250229116).
+
+## A6.0 — recorded baseline
+
+A5.5 reports no-edit parity with A4.2.1, 46/46 landings, 57 source flights, 59 emitted stairs and zero Geometry Engine errors. A verified correction reduced obstructed flights from four to three. Readback matched 26 levels, 48 areas, 642 obstacles and 59 stairs. These are reported model-specific results, not new measurements.
+
+| Reference | Draft export | Full-building initialization | Movement |
+| --- | --- | --- | --- |
+| Viswalk 2025 SP15 | Qualified: readback and GUI opening | Blocked | Not run |
+| Viswalk 2026 SP10 | Not qualified: COM startup failed before output | Not run | Not run |
+
+Historical 2026 tests do not qualify the current service pack or model. Registration identifies a major release only. Keep explicit selection and existing fallback behavior; record actual build ProgID separately. Do not infer installed SP.
+
+## Work breakdown
+
+| Batch | Deliverable | Gate |
+| --- | --- | --- |
+| A6.0 | Baseline, evidence matrix and benchmark protocol | Pin source, engine, semantic and output identities; recover local A5.5 evidence |
+| A6.1 | Compatibility and COM investigation | Accurate status; separate explicit 2025/2026 tests with compatible base templates, actual SP, failing stage and HRESULT |
+| A6.2 | Initialization root-cause register | Reproduce exact network; distinguish converter defect, missing source evidence, physical conflict, PTV/model configuration and unknown |
+| A6.3 | Diagnostic feedback | Bind fresh logs to build and object mapping; preserve unknowns; no automatic repairs |
+| A6.4 | Targeted geometry corrections | Evidence-supported change, focused regression and A5 no-edit parity |
+| A6.5 | Real-model qualification | Small architectural, multi-storey, large and structural models; IFC2x3/IFC4 when available |
+| A6.6 | Movement smoke test | Observe same-floor and intended multi-level movement reaching destination; not merely simulation start |
+| A6.7 | Independent review | Exact-head CI, local migration, residual blockers and qualified scope before merge |
+
+Internal qualification vocabulary: Q1 = Geometry Engine validated; Q2 = draft build + matching readback + engineer GUI opening; Q3 = observed initialization on exact network and scope; Q4 = observed intended movement; Q5 = engineer acceptance for study-specific demand, routing, geometry and assumptions. Not a PTV certification. Pre-build readiness is a prediction, not Q3. An empty log is not evidence of a pass.
+
+## Windows evidence and benchmark protocol
+
+1. Use an isolated checkout/runtime/project root and preserve the original A5 runtime. Use authorized IFC and a compatible locally licensed base_empty.inpx. Save and close existing Vissim sessions before testing.
+2. Record exact product and Service Pack, Windows/Python environment, licence availability, base template version/hash. Run qualify_vissim.bat -Release 2025 and separately -Release 2026. Use -Ifc only on authorized local models. This script tests build and readback, not movement.
+3. Preserve original local reports, source/semantic/engine/output hashes, manifest, validation, build log and INPX. Capture actual failing stage and HRESULT. Do not assign COM root cause without evidence.
+4. Open the unmodified export in the target version; initialize and capture fresh error logs. If INPX is modified, keep the original and record both hashes and changed scope. A repaired copy does not verify the original.
+5. Map findings to source objects using existing validation mapping and workbench. Never invent floors, openings or endpoints or remove physical barriers simply to make a model initialize.
+6. Record minimal movement test origins, destinations, pedestrian type, settings/seed, path and observed completion. No claim of calibrated behavior, capacity or evacuation fitness.
+7. Keep IFC, INPX, raw logs, screenshots and private reports local. Share only reviewed anonymized summaries. Existing -Redact is not a guarantee of anonymizing every diagnostic string or traceback.
+
+Compare equal scope on the same IFC against manual preparation and, if licensed, native PTV BIM Importer. Measure cold/warm processing, engineer active time, omissions, corrections, initialization/movement, RAM and versions. Do not claim a productivity gain before measurements.
+
+## Boundaries
+
+No new solver, arbitrary global geometry tolerance changes, cloud upload, multi-IFC or CAD expansion. R2 and Issue #18 remain deferred unless proven dependencies. Linux CI cannot exercise licensed Windows COM. Do not merge before the qualified scope and review are recorded.
