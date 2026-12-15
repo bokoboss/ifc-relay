@@ -84,6 +84,8 @@ For product goals, scope, feature maturity and roadmap, see **[Product Vision & 
 
 ## Current repository limitations
 
+See the [A7 pilot results and limits](docs/A7_CLOSURE.md) and [upgrade and operating instructions](docs/A7_WORKFLOW.md#supervised-operation-and-upgrade). Select **2025** explicitly and verify SP15. Review stair inclusion and exported connection counts before interpreting a run. The default large pilot draft had zero vertical connections. Its first step provides no evidence about the stair-equipped A6 case.
+
 The proven Geometry Engine v0.3 is bundled in `engine/`. The `base_empty.inpx` Vissim template is created with licensed Vissim and is **not** committed; place it in `local\` on each machine. Validation works without it; only the `.inpx` build needs it. The browser's Three.js libraries are downloaded by the installer rather than committed.
 
 Structural IFC models may contain no doors or other information needed to establish pedestrian connections. Such gaps must be identified and reviewed, **not silently inferred as valid passages**. Multi-level stair/ramp/elevator extraction is not yet production-ready.
@@ -168,7 +170,8 @@ checks/                     older numbered checks; 41/43/45/46 need a local IFC 
 examples/                   sample engine input
 docs/                       design notes, product vision, history, sample report
 legacy/                     DXF/PDF prototypes, superseded checks and launchers (reference only)
-local/  output/             machine-specific files and results (git-ignored)
+runtime/                    private projects, app outputs, evidence and snapshots (git-ignored)
+local/  output/             machine-specific assets and CLI results (git-ignored)
 ```
 
 For development without the launchers: `pip install -r requirements.txt -r requirements-dev.txt`, then `python -m uvicorn app:app --host 127.0.0.1 --port 8765`. The browser needs the Three.js files in `static/vendor/` (`install.bat` downloads them).
