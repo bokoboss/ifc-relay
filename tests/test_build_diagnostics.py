@@ -74,6 +74,14 @@ def post_logs(client, token, logs=((LOG_NAME, PAYLOAD),), **fields):
                        files=[("logs", (name, raw, "application/octet-stream")) for name, raw in logs])
 
 
+def test_validation_cannot_replace_build_in_progress(build, monkeypatch, module):
+    client, _ = build
+    monkeypatch.setattr(module, "validate_engine_input", lambda *args: {"build_allowed": True})
+    with module.BUILD_LOCK:
+        assert client.post("/api/validate").status_code == 409
+    assert client.get(ROUTE).json()["import_token"]
+
+
 def test_import_maps_groups_and_restores_privately(build, monkeypatch, module):
     client, _ = build
     before = client.get(ROUTE)
@@ -112,6 +120,8 @@ def test_mixed_artifacts_hide_the_previous_report(build, artifact):
     current = client.get(ROUTE).json()
     assert current["report_state"] == "historical" and current["report"] is None
     assert current["qualification"]["q1"] == "unassessed"
+    assert client.get("/api/build/latest/download").status_code == 409
+    assert client.get("/api/build/latest/validation").status_code == 409
 
 
 @pytest.mark.parametrize("change", ["edit", "regenerate", "new import", "rebuild", "converter"])

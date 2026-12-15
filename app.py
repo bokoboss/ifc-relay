@@ -1213,11 +1213,27 @@ def current_build_result_or_404(state: dict[str, Any] | None = None) -> dict[str
     result = build.get("result") or {}
     if build.get("status") != "success" or not result:
         raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์ Viswalk ที่สร้างสำเร็จ")
+    # A7 records the manifest digest. Use the same binding for downloads and
+    # diagnostics, preserving access to older builds without that digest.
+    if "manifest_sha256" in result:
+        _, problem = _diagnostic_snapshot(state)
+        if problem:
+            raise HTTPException(409, problem)
     return result
 
 
 @app.post("/api/validate")
 def validate_current_semantic() -> dict[str, Any]:
+    # Validation and export both replace the same generation's build record.
+    if not BUILD_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Wait for validation or Viswalk export to finish.")
+    try:
+        return _validate_current_semantic()
+    finally:
+        BUILD_LOCK.release()
+
+
+def _validate_current_semantic() -> dict[str, Any]:
     state = project().store.read()
     semantic_path = current_semantic_path_or_404(state)
     semantic = state.get("semantic") or {}
