@@ -42,7 +42,7 @@ def test_fresh_process_job_and_log(tmp_path, monkeypatch):
     f = tmp_path / "x.ifc"
     f.write_bytes(b"0" * 1024)
     assert model_jobs.run("probe", "math:sqrt", 16.0, files=[f]) == 4.0
-    entry = json.loads((tmp_path / "perf.jsonl").read_text().splitlines()[-1])
+    entry = json.loads((tmp_path / "perf.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert entry["job"] == "probe" and entry["outcome"] == "ok" and entry["files"] == ["x.ifc"]
     assert entry["peak_mb"] is None or entry["peak_mb"] > 0
 
@@ -54,7 +54,8 @@ def test_a_worker_that_dies_is_reported_in_plain_words(tmp_path, monkeypatch):
     f.write_bytes(b"0")
     with pytest.raises(JobFailed, match="หน่วยความจำไม่พอ"):
         model_jobs.run("crash", "os:_exit", 3, files=[f])       # the worker process vanishes
-    assert json.loads((tmp_path / "perf.jsonl").read_text().splitlines()[-1])["outcome"] == "failed"
+    entry = json.loads((tmp_path / "perf.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["outcome"] == "failed"
 
 
 def test_iterator_that_cannot_start_is_an_error_not_an_empty_model(tmp_path, monkeypatch):
