@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Any
 
-from project_paths import BASE_NETWORK_FILE, engine_path
+from project_paths import base_network_path, engine_path
 
 
 _BUILD_LOCK = threading.Lock()
@@ -34,6 +34,12 @@ BUILD_STAGES = [
 _STAGE_INDEX = {key: i for i, (key, _) in enumerate(BUILD_STAGES)}
 _progress_lock = threading.Lock()
 _progress: dict[str, Any] = {"running": False}
+
+
+def reset_progress():
+    with _progress_lock:
+        _progress.clear()
+        _progress.update(running=False)
 
 
 def progress_start() -> None:
@@ -137,7 +143,7 @@ def _run_adapter(
         '--input', str(semantic_path),
         '--validation-output', str(validation_path),
         '--engine', str(engine_path()),
-        '--base-network', str(project_root / BASE_NETWORK_FILE),
+        '--base-network', str(base_network_path()),
     ]
     if validate_only:
         cmd.append('--validate-only')
@@ -193,9 +199,9 @@ def _run_streaming(cmd: list[str], cwd: Path, timeout_sec: int) -> subprocess.Co
 
 
 def validate_engine_input(app_dir: Path, project_root: Path, semantic_path: Path) -> dict[str, Any]:
-    runtime = app_dir / 'runtime' / 'validation'
+    runtime = project_root / 'validation'
     runtime.mkdir(parents=True, exist_ok=True)
-    validation_path = runtime / 'latest_validation_v04.json'
+    validation_path = runtime / f'validation_{uuid4().hex}.json'
 
     process = _run_adapter(
         app_dir,

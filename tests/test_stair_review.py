@@ -66,10 +66,10 @@ def client(tmp_path, monkeypatch):
     import app as app_module
     from state_store import ProjectStateStore
 
-    monkeypatch.setattr(app_module, "UPLOAD_DIR", tmp_path / "uploads")
-    monkeypatch.setattr(app_module, "CACHE_DIR", tmp_path / "cache")
-    monkeypatch.setattr(app_module, "SEMANTIC_DIR", tmp_path / "semantic")
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+    monkeypatch.setattr(app_module.project(), "uploads", tmp_path / "uploads")
+    monkeypatch.setattr(app_module.project(), "cache", tmp_path / "cache")
+    monkeypatch.setattr(app_module.project(), "semantic", tmp_path / "semantic")
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     for d in ("uploads", "cache", "semantic"):
         (tmp_path / d).mkdir()
     return TestClient(app_module.app)

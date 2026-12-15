@@ -42,7 +42,7 @@ def test_fresh_process_job_and_log(tmp_path, monkeypatch):
     f = tmp_path / "x.ifc"
     f.write_bytes(b"0" * 1024)
     assert model_jobs.run("probe", "math:sqrt", 16.0, files=[f]) == 4.0
-    entry = json.loads((tmp_path / "perf.jsonl").read_text().splitlines()[-1])
+    entry = json.loads((tmp_path / "perf.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert entry["job"] == "probe" and entry["outcome"] == "ok" and entry["files"] == ["x.ifc"]
     assert entry["peak_mb"] is None or entry["peak_mb"] > 0
 
@@ -54,7 +54,8 @@ def test_a_worker_that_dies_is_reported_in_plain_words(tmp_path, monkeypatch):
     f.write_bytes(b"0")
     with pytest.raises(JobFailed, match="หน่วยความจำไม่พอ"):
         model_jobs.run("crash", "os:_exit", 3, files=[f])       # the worker process vanishes
-    assert json.loads((tmp_path / "perf.jsonl").read_text().splitlines()[-1])["outcome"] == "failed"
+    entry = json.loads((tmp_path / "perf.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["outcome"] == "failed"
 
 
 def test_iterator_that_cannot_start_is_an_error_not_an_empty_model(tmp_path, monkeypatch):
@@ -86,10 +87,10 @@ def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
     from state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     b = Building([0.0, 3.0])
     b.slab([(0, 0), (8, 0), (8, 6), (0, 6)], 0.0, b.storeys[0])
     path = b.write(tmp_path / "c.ifc")
@@ -106,7 +107,7 @@ def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
         assert geo["outcome"] == "success" and geo["element_count"] == 1
         sources.append(geo["source_file"])
     assert sources[0] == sources[1]                     # second import served from the first one's cache
-    cached = sorted(p.name for p in (tmp_path / "CACHE_DIR").glob("geo_*.json"))
+    cached = sorted(p.name for p in (tmp_path / "cache").glob("geo_*.json"))
     assert len(cached) == 2 and cached[1].endswith("_view2000.json")    # full meshes + lighter view copy
     assert c.post("/api/ifc/semantic").status_code == 200
 

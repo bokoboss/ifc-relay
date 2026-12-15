@@ -110,7 +110,7 @@ def test_no_added_free_floor_reports_no_effect_and_manifest_keeps_confirmation(c
     edit = client.post("/api/edits", json=request).raise_for_status().json()["edit"]
     sem = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
     assert sem["areas"] == before["areas"]
-    state = app.store.read()
+    state = app.project().store.read()
     from pathlib import Path
     semantic_path = Path(state["semantic"]["path"])
     output = tmp_path / "draft.inpx"
@@ -119,7 +119,7 @@ def test_no_added_free_floor_reports_no_effect_and_manifest_keeps_confirmation(c
     validation = {"build_allowed": True, "readback": {"passed": True}}
     state["build"] = {"status": "success", "semantic_path": str(tmp_path / "older.json"),
                       "validation": validation}
-    app.store.write(state)
+    app.project().store.write(state)
     gate = client.get("/api/gate").raise_for_status().json()
     assert gate["verification"]["readback_verified"] is None
     app.write_build_manifest({"output_path": str(output)}, gate, validation, state["upload"], semantic_path)
@@ -166,7 +166,7 @@ def test_replay_is_deterministic_when_engineering_inputs_arrive_in_reverse_order
         request = _issue_request(client, semantic, issue=issue, request_id=direction, polygon=polygon)
         client.post("/api/edits", json=request).raise_for_status()
         semantic = client.post("/api/ifc/semantic").raise_for_status().json()["model"]
-    state = app.store.read()
+    state = app.project().store.read()
     replay = build_semantic_model(source, extract_ifc_geometry(source), manual_edits=list(reversed(state["manual_edits"])),
                                   source_sha256=state["upload"]["sha256"])
     assert replay["areas"] == semantic["areas"]

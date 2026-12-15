@@ -91,6 +91,7 @@ buildViswalkBtn.addEventListener('click', async () => {
       validateBtn.disabled = true;
     }
     started = true;
+    clearDiagnostics();
     setBuildOutputReady(false);
     document.getElementById('buildSection').classList.remove('hidden');
     document.getElementById('buildStatus').textContent = 'กำลังสร้าง...';
@@ -288,6 +289,7 @@ async function restoreState() {
     if (state.build?.status === 'success' && state.build?.result) {
       renderBuildResult({ result: state.build.result, validation: state.build.validation });
     }
+    await refreshDiagnostics();
     if (desktopMode && state.build?.status === 'failed') {
       document.getElementById('buildSection').classList.remove('hidden');
       document.getElementById('buildStatus').textContent = 'ไม่สำเร็จ';

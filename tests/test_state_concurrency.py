@@ -14,7 +14,7 @@ def app_module(tmp_path, monkeypatch):
     import app as module
     from state_store import ProjectStateStore
 
-    monkeypatch.setattr(module, "store", ProjectStateStore(tmp_path / "state.json"))
+    monkeypatch.setattr(module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     return module
 
 
@@ -43,7 +43,7 @@ def test_concurrent_selection_changes_are_not_lost(app_module):
 
     _hammer(6, 40, lambda t, k: app_module.update_selection(
         SelectionUpdate(global_id=f"G{t}_{k}", status="include")))
-    overrides = app_module.store.read()["selection"]["overrides"]
+    overrides = app_module.project().store.read()["selection"]["overrides"]
     assert len(overrides) == 6 * 40
 
 
@@ -59,21 +59,21 @@ def test_concurrent_writes_never_share_a_temp_file(tmp_path):
 def test_long_job_result_is_not_written_over_a_changed_model(app_module, tmp_path):
     sem = tmp_path / "model.json"
     sem.write_text("{}", encoding="utf-8")
-    app_module.store.write({"semantic": {"path": str(sem), "stale": False,
+    app_module.project().store.write({"semantic": {"path": str(sem), "stale": False,
                                          "converter_version": SEMANTIC_CONVERTER_VERSION}, "build": {}})
     app_module.commit_build_status(sem, {"status": "validated"})
     validated = {"status": "validated", "semantic_path": str(sem)}
-    assert app_module.store.read()["build"] == validated
+    assert app_module.project().store.read()["build"] == validated
 
     # a selection change while the engine ran makes the model stale
-    state = app_module.store.read()
+    state = app_module.project().store.read()
     state["semantic"]["stale"] = True
     state["selection"] = {"overrides": {"G1": "exclude"}}
-    app_module.store.write(state)
+    app_module.project().store.write(state)
     with pytest.raises(HTTPException) as exc:
         app_module.commit_build_status(sem, {"status": "success"})
     assert exc.value.status_code == 409
-    after = app_module.store.read()
+    after = app_module.project().store.read()
     assert after["build"] == {"status": "historical", "previous": validated}
     assert after["selection"]["overrides"] == {"G1": "exclude"}
 

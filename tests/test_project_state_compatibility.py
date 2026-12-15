@@ -73,7 +73,7 @@ def test_future_project_is_rejected_without_import_or_reset(tmp_path, monkeypatc
     before = path.read_bytes()
     with pytest.raises(ProjectStateError, match="Unsupported"):
         store.read()
-    monkeypatch.setattr(app, "store", store)
+    monkeypatch.setattr(app.project(), "store", store)
     client = TestClient(app.app)
     assert client.get("/api/project").status_code == 409
     assert client.post("/api/project/reset").status_code == 409

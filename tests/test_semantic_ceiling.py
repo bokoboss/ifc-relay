@@ -12,10 +12,10 @@ def test_semantic_preparation_uses_its_own_ceiling(tmp_path, monkeypatch):
     from state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     seen = {}
     real = app_module.model_jobs.run
 
@@ -56,10 +56,10 @@ def test_view_limit_is_reported_in_plain_words(tmp_path, monkeypatch):
     from state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     monkeypatch.setattr(app_module, "VIEW_MAX_ELEMENTS", 1)
     b = Building([0.0, 3.0])
     for i in range(2):

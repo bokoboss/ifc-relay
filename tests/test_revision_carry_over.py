@@ -60,13 +60,13 @@ def test_analyze_relocated_pending_revision_checks_the_verified_previous_upload(
     _import(client, a)
     client.post("/api/selection", json={"global_id": moved, "status": "include"}).raise_for_status()
     _import(client, b)
-    pending = app.store.read()
+    pending = app.project().store.read()
     for upload in (pending["upload"], pending["revision"]["previous_upload"]):
         path = Path(upload["path"])
         upload["path"] = str(tmp_path / "original" / "uploads" / path.name)
-    app.store.write(pending)
+    app.project().store.write(pending)
     client.post("/api/analyze").raise_for_status()
-    report = app.store.read()["revision"]
+    report = app.project().store.read()["revision"]
     assert report["previous_file_available"]
     assert report["decisions"]["changed"] == 1 and report["changed"][0]["global_id"] == moved
 
@@ -77,8 +77,8 @@ def client(tmp_path, monkeypatch):
     import app as app_module
     from state_store import ProjectStateStore
 
-    monkeypatch.setattr(app_module, "UPLOAD_DIR", tmp_path / "uploads")
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+    monkeypatch.setattr(app_module.project(), "uploads", tmp_path / "uploads")
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     (tmp_path / "uploads").mkdir()
     return TestClient(app_module.app)
 
@@ -146,13 +146,13 @@ def _c3_edits(client):
          "level_key": 1, "level_z": 0.0, "level_name": "L1",
          "polygon": [[3, 0], [4, 0], [4, 1], [3, 1]]},
     ]
-    with app_module.store.lock:
-        state = app_module.store.read()
+    with app_module.project().store.lock:
+        state = app_module.project().store.read()
         state["manual_edits"] = records
         state["semantic"] = {"status": "ready", "stale": False, "path": "old-model.json"}
         state["build"] = {"status": "validated"}
-        app_module.store.write(state)
-    return app_module.store.read()["manual_edits"]
+        app_module.project().store.write(state)
+    return app_module.project().store.read()["manual_edits"]
 
 
 def test_reselect_exact_missing_source_restores_decisions_and_rejects_wrong_carry(client, tmp_path):
@@ -162,14 +162,14 @@ def test_reselect_exact_missing_source_restores_decisions_and_rejects_wrong_carr
     _import(client, a)
     client.post("/api/selection", json={"global_id": kept, "status": "exclude"}).raise_for_status()
     edits = _c3_edits(client)
-    Path(app.store.read()["upload"]["path"]).write_bytes(b"different bytes at the original path")
+    Path(app.project().store.read()["upload"]["path"]).write_bytes(b"different bytes at the original path")
     pending = _c3_pending(client, b)
     assert not pending["carry_selection"]
     assert _c3_confirm(client, pending, carry_manual_edits=True, acknowledge_unverified=True).status_code == 409
     with a.open("rb") as source:
         restored = client.post("/api/import", files={"file": ("selected-again.ifc", source)})
     assert restored.json()["status"] == "ok"
-    state = app.store.read()
+    state = app.project().store.read()
     assert "recovery_error" not in state and state["manual_edits"] == edits
     assert state["selection"]["overrides"] == {kept: "exclude"}
     assert Path(state["upload"]["path"]).read_bytes() == a.read_bytes()
@@ -310,12 +310,12 @@ def test_c3_expired_token_conflict_preserves_old_state(client, tmp_path, monkeyp
     _import(client, a)
     old = client.get("/api/project").json()
     pending = _c3_pending(client, b)
-    with app_module.store.lock:
-        app_module._PENDING_IMPORT["expires_at"] = 0
+    with app_module.project().store.lock:
+        app_module.project().pending["expires_at"] = 0
     expired = _c3_confirm(client, pending)
     assert expired.status_code == 410
     assert client.get("/api/project").json() == old
-    assert app_module._PENDING_IMPORT is None
+    assert app_module.project().pending is None
 
 
 def test_c3_failed_confirmation_after_concurrent_selection_change(client, tmp_path):
@@ -325,10 +325,10 @@ def test_c3_failed_confirmation_after_concurrent_selection_change(client, tmp_pa
     _import(client, a)
     _c3_edits(client)
     pending = _c3_pending(client, b)
-    with app_module.store.lock:
-        state = app_module.store.read()
+    with app_module.project().store.lock:
+        state = app_module.project().store.read()
         state["selection"]["overrides"]["new-guid"] = "exclude"
-        app_module.store.write(state)
+        app_module.project().store.write(state)
     before = client.get("/api/project").json()
     rejected = _c3_confirm(client, pending)
     assert rejected.status_code == 409
@@ -352,7 +352,7 @@ def test_c3_pending_file_bytes_tampered_same_size_rejected(client, tmp_path):
     _import(client, a)
     pending = _c3_pending(client, b)
     old = client.get("/api/project").json()
-    target = Path(app_module._PENDING_IMPORT["target"])
+    target = Path(app_module.project().pending["target"])
     with target.open("r+b") as fh:
         first = fh.read(1)
         fh.seek(0)
@@ -415,18 +415,18 @@ def test_c3_staging_separated_and_promoted_only_after_confirmation(client, tmp_p
     a, b, *_ = _revisions(tmp_path)
     first = _import(client, a)
     old_path = Path(first["upload"]["path"])
-    assert old_path.is_file() and old_path.parent == app_module.UPLOAD_DIR
+    assert old_path.is_file() and old_path.parent == app_module.project().uploads
 
     pending = _c3_pending(client, b)
-    staged = Path(app_module._PENDING_IMPORT["target"])
+    staged = Path(app_module.project().pending["target"])
     assert staged.is_file()
-    assert staged.parent == app_module.UPLOAD_DIR / ".pending"
+    assert staged.parent == app_module.project().uploads / ".pending"
     assert Path(client.get("/api/project").json()["upload"]["path"]) == old_path
 
     result = _c3_confirm(client, pending)
     assert result.status_code == 200, result.text
     committed = Path(result.json()["upload"]["path"])
-    assert committed.is_file() and committed.parent == app_module.UPLOAD_DIR
+    assert committed.is_file() and committed.parent == app_module.project().uploads
     assert committed != old_path
     assert staged.exists() is False
     assert old_path.exists()  # prior revision is retained for selection diff
@@ -440,8 +440,8 @@ def test_c3_staging_cancel_and_invalid_confirmation_do_not_promote(client, tmp_p
     _import(client, a)
     original = client.get("/api/project").json()
     pending = _c3_pending(client, b)
-    staged = Path(app_module._PENDING_IMPORT["target"])
-    target_committed = app_module.UPLOAD_DIR / staged.name
+    staged = Path(app_module.project().pending["target"])
+    target_committed = app_module.project().uploads / staged.name
     assert not target_committed.exists()
 
     response = _c3_confirm(client, pending, expected_sha256="0" * 64)
@@ -468,7 +468,7 @@ def test_c3_restarted_app_collects_only_old_staging_orphans(client, tmp_path, mo
     first = _import(client, a)
     from pathlib import Path
     committed_path = Path(first["upload"]["path"])
-    staging = app_module.UPLOAD_DIR / ".pending"
+    staging = app_module.project().uploads / ".pending"
     staging.mkdir(exist_ok=True)
     old_orphan = staging / "orphan_crashed.ifc"
     old_orphan.write_bytes(b"unused")
@@ -478,10 +478,10 @@ def test_c3_restarted_app_collects_only_old_staging_orphans(client, tmp_path, mo
     still_recent.write_bytes(b"upload-in-progress")
 
     # Simulate a process restart: no live token is recoverable from RAM.
-    monkeypatch.setattr(app_module, "_PENDING_IMPORT", None)
+    monkeypatch.setattr(app_module.project(), "pending", None)
     pending = _c3_pending(client, b)
     assert not old_orphan.exists()
     assert still_recent.exists()
     assert committed_path.exists()
-    assert Path(app_module._PENDING_IMPORT["target"]).exists()
+    assert Path(app_module.project().pending["target"]).exists()
     assert _c3_confirm(client, pending).status_code == 200

@@ -27,4 +27,4 @@ def isolated_project_state(tmp_path, monkeypatch, isolated_runtime):
     import app as module
     from state_store import ProjectStateStore
 
-    monkeypatch.setattr(module, "store", ProjectStateStore(tmp_path / "project_state.json"))
+    monkeypatch.setattr(module.project(), "store", ProjectStateStore(tmp_path / "project_state.json"))

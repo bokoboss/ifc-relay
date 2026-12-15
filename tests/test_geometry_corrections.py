@@ -155,7 +155,7 @@ def test_clip_from_real_ifc_footprint_hole_preserves_source_and_manifests_impact
     scope = unary_union([Polygon(part["polygon"]) for part in model["obstacles"]
                          if part.get("ifc_global_id") == rail.GlobalId])
     assert scope.covers(box(4, 4, 10, 4.2)) and not scope.covers(box(5, 5, 6, 6))
-    state = app.store.read()
+    state = app.project().store.read()
     output = tmp_path / "test.inpx"
     output.write_text("<network/>")
     monkeypatch.setattr(app, "vissim_describe", lambda: {})

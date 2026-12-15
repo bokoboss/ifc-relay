@@ -190,7 +190,7 @@ def test_result_is_discarded_when_the_file_changes_between_proof_and_use(project
     from fastapi import HTTPException
 
     store, source = project
-    monkeypatch.setattr(app, "store", store)
+    monkeypatch.setattr(app.project(), "store", store)
     proof = app.prove_current_upload()
     assert proof.path == source and proof.sha256 == SHA
     assert app.reread_state_for(source, proof)["upload"]["sha256"] == SHA
@@ -206,7 +206,7 @@ def test_current_upload_proof_rejects_wrong_bytes_even_if_the_state_read_trusted
     from fastapi import HTTPException
 
     store, source = project
-    monkeypatch.setattr(app, "store", store)
+    monkeypatch.setattr(app.project(), "store", store)
     store.read()                                                   # verification cached
     _replace_keeping_metadata(source, b"synthetic ifc content #9")
     with pytest.raises(HTTPException) as exc:

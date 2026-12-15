@@ -57,10 +57,10 @@ def client(tmp_path, monkeypatch):
     import app as app_module
     from state_store import ProjectStateStore
 
-    for name in ("UPLOAD_DIR", "SEMANTIC_DIR", "CACHE_DIR"):
+    for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
-        monkeypatch.setattr(app_module, name, tmp_path / name)
-    monkeypatch.setattr(app_module, "store", ProjectStateStore(tmp_path / "state.json"))
+        monkeypatch.setattr(app_module.project(), name, tmp_path / name)
+    monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     return TestClient(app_module.app)
 
 
@@ -133,7 +133,7 @@ def test_upload_size_limit(client, tmp_path, monkeypatch):
     monkeypatch.setenv("VBB_MAX_UPLOAD_MB", "0.001")
     r = client.post("/api/import", files={"file": ("big.ifc", b"x" * 5000)})
     assert r.status_code == 413
-    assert not any(p.name.endswith("big.ifc") for p in (tmp_path / "UPLOAD_DIR").iterdir())
+    assert not any(p.name.endswith("big.ifc") for p in (tmp_path / "uploads").iterdir())
 
 
 def test_edit_review_states():
@@ -229,12 +229,12 @@ def _b1_seed(client, tmp_path, edits, *, use_explicit_snapshot=False):
         "levels": [{"key": 1, "z": 0.0, "name": "Ground"}],
         "ifc_semantic": info,
     }), encoding="utf-8")
-    state = app_module.store.read()
+    state = app_module.project().store.read()
     state["manual_edits"] = records
     state["semantic"] = {"status": "ready", "stale": False, "path": str(path),
                          "converter_version": app_module.SEMANTIC_CONVERTER_VERSION}
     state["build"] = {"status": "validated", "semantic_path": str(path)}
-    app_module.store.write(state)
+    app_module.project().store.write(state)
 
 
 def _b1_patch(client, record, polygon, *, uid=None, revision=None, shape_type=None):
