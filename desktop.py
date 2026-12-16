@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from email.message import Message
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,52 @@ OUTPUT_ROUTES = (
 
 def json_response(status, payload):
     return {"status": status, "contentType": "application/json", "body": json.dumps(payload)}
+
+
+class DesktopPickerError(RuntimeError):
+    """The Windows picker could not complete its operation."""
+
+
+def windows_file_dialog(window, dialog_type, directory="", allow_multiple=False,
+                        save_filename="", file_types=()):
+    """Create, show and dispose the owned dialog on the WinForms STA thread."""
+    from System import Action, Threading
+    from System.Windows.Forms import DialogResult, OpenFileDialog, SaveFileDialog
+    from webview.util import parse_file_type
+
+    selection = None
+
+    def show():
+        nonlocal selection
+        if Threading.Thread.CurrentThread.GetApartmentState() != Threading.ApartmentState.STA:
+            raise DesktopPickerError("The Windows file picker needs an STA UI thread.")
+        opening = dialog_type == webview.FileDialog.OPEN
+        dialog = OpenFileDialog() if opening else SaveFileDialog()
+        try:
+            dialog.AutoUpgradeEnabled = False
+            dialog.RestoreDirectory = True
+            dialog.InitialDirectory = directory or str(Path.home())
+            dialog.Filter = "|".join(
+                f"{description} ({pattern})|{pattern}"
+                for description, pattern in map(parse_file_type, file_types)
+            ) if file_types else "All files (*.*)|*.*"
+            if opening:
+                dialog.Multiselect = allow_multiple
+            else:
+                dialog.FileName = save_filename
+            if dialog.ShowDialog(window.native) == DialogResult.OK:
+                selection = tuple(dialog.FileNames) if opening else (dialog.FileName,)
+        finally:
+            dialog.Dispose()
+
+    try:
+        if window.native.InvokeRequired:
+            window.native.Invoke(Action(show))
+        else:
+            show()
+    except Exception:
+        raise DesktopPickerError("เปิดหน้าต่างเลือกไฟล์ไม่ได้ · กรุณาลองอีกครั้ง") from None
+    return selection
 
 
 class DisabledHttpServer:
@@ -75,6 +122,8 @@ class DesktopBridge:
         try:
             with self._working(), library.lease(session):
                 return action(*args)
+        except DesktopPickerError as exc:
+            return json_response(500, {"detail": str(exc)})
         except (HTTPException, ProjectStateError) as exc:
             return json_response(409, {"detail": getattr(exc, "detail", str(exc))})
 
@@ -322,6 +371,7 @@ def main():
             server=DisabledHttpServer,
         )
         bridge._window = window
+        window.create_file_dialog = partial(windows_file_dialog, window)
         window.events.initialized += lambda renderer: renderer == "edgechromium"
         window.events.closing += bridge._can_close
         webview.start(
