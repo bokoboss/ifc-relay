@@ -80,7 +80,9 @@ def test_iterator_that_cannot_start_is_an_error_not_an_empty_model(tmp_path, mon
         extract_ifc_geometry(path)
 
 
-def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
+@pytest.mark.parametrize("in_process", [True, False], ids=["in-process", "spawn"])
+def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch, in_process):
+    monkeypatch.setenv("VBB_GEOMETRY_IN_PROCESS", "1" if in_process else "0")
     from fastapi.testclient import TestClient
 
     import app as app_module

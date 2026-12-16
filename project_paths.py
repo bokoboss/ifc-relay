@@ -20,7 +20,17 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent
+
+def checkout_root(source: Path = Path(__file__)) -> Path:
+    """Find the installation root from a source file in the flat or src layout."""
+    for directory in source.resolve().parents:
+        if (directory / "start.bat").is_file() and (directory / "requirements.txt").is_file():
+            return directory
+    raise RuntimeError(f"IFC Relay checkout not found above {source}")
+
+
+CHECKOUT_ROOT = checkout_root()
+STATIC_DIR = CHECKOUT_ROOT / "static"
 ENGINE_FILE = "05_geometry_engine_v03.py"
 BASE_NETWORK_FILE = "base_empty.inpx"
 
@@ -29,15 +39,19 @@ def _has_local_assets(folder: Path) -> bool:
     return (folder / BASE_NETWORK_FILE).exists() or (folder / ENGINE_FILE).exists()
 
 
+def runtime_path() -> Path:
+    return Path(os.environ.get("VBB_RUNTIME_DIR", CHECKOUT_ROOT / "runtime"))
+
+
 def project_root() -> Path:
     env = os.environ.get("VBB_PROJECT_ROOT", "").strip()
     if env:
         return Path(env).expanduser().resolve()
-    local = APP_DIR / "local"
+    local = CHECKOUT_ROOT / "local"
     if _has_local_assets(local):
         return local
-    if _has_local_assets(APP_DIR.parent):
-        return APP_DIR.parent
+    if _has_local_assets(CHECKOUT_ROOT.parent):
+        return CHECKOUT_ROOT.parent
     return local
 
 
@@ -46,13 +60,13 @@ def engine_path() -> Path:
     if env:
         return Path(env).expanduser().resolve()
     for candidate in (
-        APP_DIR / "local" / ENGINE_FILE,
-        APP_DIR / "engine" / ENGINE_FILE,
-        APP_DIR.parent / ENGINE_FILE,
+        CHECKOUT_ROOT / "local" / ENGINE_FILE,
+        CHECKOUT_ROOT / "engine" / ENGINE_FILE,
+        CHECKOUT_ROOT.parent / ENGINE_FILE,
     ):
         if candidate.exists():
             return candidate
-    return APP_DIR / "engine" / ENGINE_FILE
+    return CHECKOUT_ROOT / "engine" / ENGINE_FILE
 
 
 def base_network_path() -> Path:

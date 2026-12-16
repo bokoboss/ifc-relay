@@ -17,7 +17,8 @@ from uuid import uuid4
 import httpx
 import webview
 
-ROOT = Path(__file__).resolve().parent
+from project_paths import STATIC_DIR
+
 HOST = "ifc-relay.invalid"
 ORIGIN = f"https://{HOST}"
 PAGE = f"{ORIGIN}/static/index.html"
@@ -400,7 +401,7 @@ def main():
     with library.owner(), TemporaryDirectory(prefix="ifc-relay-desktop-", ignore_cleanup_errors=True) as directory:
         scratch = Path(directory)
         assets = scratch / "assets"
-        copytree(ROOT / "static", assets / "static")
+        copytree(STATIC_DIR, assets / "static")
 
         bridge = DesktopBridge()
         window = webview.create_window(

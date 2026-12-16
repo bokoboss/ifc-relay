@@ -34,7 +34,7 @@ import model_jobs
 from model_jobs import JobFailed
 from ifc_service import ifcopenshell_version
 from revision_service import compare_project_identity, inspect_project_identity, report_messages
-from project_paths import base_network_path, engine_path, project_root
+from project_paths import CHECKOUT_ROOT, STATIC_DIR, base_network_path, engine_path, project_root, runtime_path
 from project_state_schema import ProjectStateError
 from local_projects import Library, checked
 from state_store import ProjectStateStore, UploadProof, file_sha256, prove_upload
@@ -45,11 +45,9 @@ from vissim_build_service import (build_preflight, build_progress, build_vissim_
                                   progress_start, reset_progress, validate_engine_input)
 
 
-APP_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = project_root()
 PROJECT_ROOT.mkdir(parents=True, exist_ok=True)
-STATIC_DIR = APP_DIR / "static"
-RUNTIME_DIR = Path(os.environ.get("VBB_RUNTIME_DIR", APP_DIR / "runtime"))
+RUNTIME_DIR = runtime_path()
 library = Library(RUNTIME_DIR, PROJECT_ROOT)
 
 
@@ -462,7 +460,7 @@ def health() -> dict[str, Any]:
         "vissim_engine_found": engine_path().exists(),
         "vissim_engine_path": str(engine_path()),
         "base_network_found": base_network_path().exists(),
-        "build_adapter_found": (APP_DIR / "vissim_build_adapter.py").exists(),
+        "build_adapter_found": (CHECKOUT_ROOT / "vissim_build_adapter.py").exists(),
     }
 
 
@@ -1244,7 +1242,7 @@ def _validate_current_semantic() -> dict[str, Any]:
         )
 
     try:
-        result = validate_engine_input(APP_DIR, project().root, semantic_path)
+        result = validate_engine_input(CHECKOUT_ROOT, project().root, semantic_path)
     except Exception as exc:
         raise HTTPException(
             status_code=500,
@@ -1787,14 +1785,14 @@ def _build_current_semantic_in_vissim() -> dict[str, Any]:
 
     # Always validate immediately before build; do not trust an older validation state.
     try:
-        validation = validate_engine_input(APP_DIR, project().root, semantic_path)
+        validation = validate_engine_input(CHECKOUT_ROOT, project().root, semantic_path)
         gate = _current_gate(state_for_semantic_generation(semantic_path), validation, semantic_path)
         if not gate["passed"]:
             commit_build_status(semantic_path, {"status": "validated", "validation": validation,
                                                 "message": "Engineering gate not passed."})
             raise GateNotPassed(gate)
         state_for_semantic_generation(semantic_path)
-        result = build_vissim_model(APP_DIR, project().root, semantic_path, source_name)
+        result = build_vissim_model(CHECKOUT_ROOT, project().root, semantic_path, source_name)
         if result.get("validation") is not None:
             validation = result["validation"]
             gate = _current_gate(state_for_semantic_generation(semantic_path), validation, semantic_path)
