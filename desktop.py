@@ -3,7 +3,9 @@
 import asyncio
 from contextlib import contextmanager
 from email.message import Message
+from functools import partial
 import json
+import logging
 import os
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -30,6 +32,92 @@ OUTPUT_ROUTES = (
 
 def json_response(status, payload):
     return {"status": status, "contentType": "application/json", "body": json.dumps(payload)}
+
+
+class DesktopPickerError(RuntimeError):
+    """The Windows picker could not complete its operation."""
+
+
+def picker_error(stage):
+    logging.getLogger(__name__).warning("Desktop file picker failed at %s", stage)
+    return DesktopPickerError("เปิดหน้าต่างเลือกไฟล์ไม่ได้ · กรุณาลองอีกครั้ง")
+
+
+def windows_file_dialog(window, dialog_type, directory="", allow_multiple=False,
+                        save_filename="", file_types=()):
+    """Create, show and dispose the owned dialog on the WinForms STA thread."""
+    if dialog_type not in (webview.FileDialog.OPEN, webview.FileDialog.SAVE):
+        raise picker_error("unsupported-type")
+    opening = dialog_type == webview.FileDialog.OPEN
+
+    selection = None
+    failure = None
+
+    def owner_available():
+        return owner is not None and not owner.IsDisposed and not owner.Disposing and owner.IsHandleCreated
+
+    def show():
+        nonlocal selection, failure
+        stage = "owner"
+        dialog = None
+        try:
+            if not owner_available():
+                failure = stage
+                return
+            stage = "apartment"
+            if Threading.Thread.CurrentThread.GetApartmentState() != Threading.ApartmentState.STA:
+                failure = stage
+                return
+            stage = "create"
+            dialog = OpenFileDialog() if opening else SaveFileDialog()
+            stage = "configure"
+            dialog.AutoUpgradeEnabled = False
+            dialog.RestoreDirectory = True
+            dialog.InitialDirectory = directory or str(Path.home())
+            dialog.Filter = "|".join(
+                f"{description} ({pattern})|{pattern}"
+                for description, pattern in map(parse_file_type, file_types)
+            ) if file_types else "All files (*.*)|*.*"
+            if opening:
+                dialog.Multiselect = allow_multiple
+            else:
+                dialog.FileName = save_filename
+            stage = "show"
+            if dialog.ShowDialog(owner) == DialogResult.OK:
+                selection = tuple(dialog.FileNames) if opening else (dialog.FileName,)
+        except Exception:
+            failure = stage
+        finally:
+            if dialog is not None:
+                try:
+                    dialog.Dispose()
+                except Exception:
+                    if failure is None:
+                        failure = "dispose"
+                    else:
+                        logging.getLogger(__name__).warning("Desktop file picker failed at dispose")
+
+    stage = "initialize"
+    try:
+        from System import Action, Threading
+        from System.Windows.Forms import DialogResult, OpenFileDialog, SaveFileDialog
+        from webview.util import parse_file_type
+
+        stage = "owner"
+        owner = window.native
+        available = owner_available()
+        stage = "invoke"
+        if not available:
+            failure = "owner"
+        elif owner.InvokeRequired:
+            owner.Invoke(Action(show))
+        else:
+            show()
+    except Exception:
+        raise picker_error(stage) from None
+    if failure is not None:
+        raise picker_error(failure)
+    return selection
 
 
 class DisabledHttpServer:
@@ -75,6 +163,8 @@ class DesktopBridge:
         try:
             with self._working(), library.lease(session):
                 return action(*args)
+        except DesktopPickerError as exc:
+            return json_response(500, {"detail": str(exc)})
         except (HTTPException, ProjectStateError) as exc:
             return json_response(409, {"detail": getattr(exc, "detail", str(exc))})
 
@@ -322,6 +412,7 @@ def main():
             server=DisabledHttpServer,
         )
         bridge._window = window
+        window.create_file_dialog = partial(windows_file_dialog, window)
         window.events.initialized += lambda renderer: renderer == "edgechromium"
         window.events.closing += bridge._can_close
         webview.start(
