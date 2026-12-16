@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from email.message import Message
 from functools import partial
 import json
+import logging
 import os
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -37,22 +38,39 @@ class DesktopPickerError(RuntimeError):
     """The Windows picker could not complete its operation."""
 
 
+def picker_error(stage):
+    logging.getLogger(__name__).warning("Desktop file picker failed at %s", stage)
+    return DesktopPickerError("เปิดหน้าต่างเลือกไฟล์ไม่ได้ · กรุณาลองอีกครั้ง")
+
+
 def windows_file_dialog(window, dialog_type, directory="", allow_multiple=False,
                         save_filename="", file_types=()):
     """Create, show and dispose the owned dialog on the WinForms STA thread."""
-    from System import Action, Threading
-    from System.Windows.Forms import DialogResult, OpenFileDialog, SaveFileDialog
-    from webview.util import parse_file_type
+    if dialog_type not in (webview.FileDialog.OPEN, webview.FileDialog.SAVE):
+        raise picker_error("unsupported-type")
+    opening = dialog_type == webview.FileDialog.OPEN
 
     selection = None
+    failure = None
+
+    def owner_available():
+        return owner is not None and not owner.IsDisposed and not owner.Disposing and owner.IsHandleCreated
 
     def show():
-        nonlocal selection
-        if Threading.Thread.CurrentThread.GetApartmentState() != Threading.ApartmentState.STA:
-            raise DesktopPickerError("The Windows file picker needs an STA UI thread.")
-        opening = dialog_type == webview.FileDialog.OPEN
-        dialog = OpenFileDialog() if opening else SaveFileDialog()
+        nonlocal selection, failure
+        stage = "owner"
+        dialog = None
         try:
+            if not owner_available():
+                failure = stage
+                return
+            stage = "apartment"
+            if Threading.Thread.CurrentThread.GetApartmentState() != Threading.ApartmentState.STA:
+                failure = stage
+                return
+            stage = "create"
+            dialog = OpenFileDialog() if opening else SaveFileDialog()
+            stage = "configure"
             dialog.AutoUpgradeEnabled = False
             dialog.RestoreDirectory = True
             dialog.InitialDirectory = directory or str(Path.home())
@@ -64,18 +82,41 @@ def windows_file_dialog(window, dialog_type, directory="", allow_multiple=False,
                 dialog.Multiselect = allow_multiple
             else:
                 dialog.FileName = save_filename
-            if dialog.ShowDialog(window.native) == DialogResult.OK:
+            stage = "show"
+            if dialog.ShowDialog(owner) == DialogResult.OK:
                 selection = tuple(dialog.FileNames) if opening else (dialog.FileName,)
+        except Exception:
+            failure = stage
         finally:
-            dialog.Dispose()
+            if dialog is not None:
+                try:
+                    dialog.Dispose()
+                except Exception:
+                    if failure is None:
+                        failure = "dispose"
+                    else:
+                        logging.getLogger(__name__).warning("Desktop file picker failed at dispose")
 
+    stage = "initialize"
     try:
-        if window.native.InvokeRequired:
-            window.native.Invoke(Action(show))
+        from System import Action, Threading
+        from System.Windows.Forms import DialogResult, OpenFileDialog, SaveFileDialog
+        from webview.util import parse_file_type
+
+        stage = "owner"
+        owner = window.native
+        available = owner_available()
+        stage = "invoke"
+        if not available:
+            failure = "owner"
+        elif owner.InvokeRequired:
+            owner.Invoke(Action(show))
         else:
             show()
     except Exception:
-        raise DesktopPickerError("เปิดหน้าต่างเลือกไฟล์ไม่ได้ · กรุณาลองอีกครั้ง") from None
+        raise picker_error(stage) from None
+    if failure is not None:
+        raise picker_error(failure)
     return selection
 
 
