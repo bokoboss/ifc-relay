@@ -9,8 +9,8 @@ from pathlib import Path
 
 from fixture_paths import large_ifc_from_env
 
-from ifc_geometry_service import extract_ifc_geometry
-from ifc_service import audit_ifc
+from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+from ifc_relay.ifc.ifc_service import audit_ifc
 
 
 APP_DIR = Path(__file__).resolve().parents[1]

@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 from shapely.geometry import Polygon, box
 
-from stair_treatments import _landing_corridor
+from ifc_relay.engineering.stair_treatments import _landing_corridor
 
 
 def flight():

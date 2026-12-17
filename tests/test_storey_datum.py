@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from ifc_semantic_service import area_weighted_median
+from ifc_relay.ifc.ifc_semantic_service import area_weighted_median
 from tests.ifc_factory import Building, semantic_for
 
 H = 3.8

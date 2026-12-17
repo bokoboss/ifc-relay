@@ -78,7 +78,7 @@ if (-not (Test-Path $VPy)) {
     Ok "created .venv"
 }
 & $VPy -m pip install --disable-pip-version-check -q --upgrade pip
-& $VPy -m pip install --disable-pip-version-check -r requirements.txt -r requirements-dev.txt
+& $VPy -m pip install --disable-pip-version-check -r requirements.txt -r requirements-dev.txt -e .
 if ($LASTEXITCODE -ne 0) { Fail "pip install failed (see messages above)"; exit 1 }
 Ok "packages installed"
 

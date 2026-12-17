@@ -27,7 +27,7 @@ jobs:
             requirements-dev.txt
       - name: Install
         run: |
-          pip install -r requirements.txt -r requirements-dev.txt playwright==1.64.0
+          pip install -r requirements.txt -r requirements-dev.txt -e . playwright==1.64.0
           python -m playwright install --with-deps chromium
       - name: Three.js runtime (same files install.bat downloads)
         run: |

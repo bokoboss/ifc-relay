@@ -6,13 +6,13 @@ import threading
 
 import pytest
 from fastapi import HTTPException
-from version import SEMANTIC_CONVERTER_VERSION
+from ifc_relay.version import SEMANTIC_CONVERTER_VERSION
 
 
 @pytest.fixture()
 def app_module(tmp_path, monkeypatch):
-    import app as module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     monkeypatch.setattr(module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
     return module
@@ -39,7 +39,7 @@ def _hammer(n_threads, per_thread, fn):
 
 
 def test_concurrent_selection_changes_are_not_lost(app_module):
-    from app import SelectionUpdate
+    from ifc_relay.web.app import SelectionUpdate
 
     _hammer(6, 40, lambda t, k: app_module.update_selection(
         SelectionUpdate(global_id=f"G{t}_{k}", status="include")))
@@ -48,7 +48,7 @@ def test_concurrent_selection_changes_are_not_lost(app_module):
 
 
 def test_concurrent_writes_never_share_a_temp_file(tmp_path):
-    from state_store import ProjectStateStore
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     store = ProjectStateStore(tmp_path / "s.json")
     _hammer(8, 50, lambda t, k: store.write({"t": t, "k": k}))   # used to race on one temp name

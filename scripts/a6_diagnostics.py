@@ -14,7 +14,7 @@ import sys
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from diagnostic_evidence import collect_diagnostics_from_bytes, file_sha256
+from ifc_relay.viswalk.diagnostic_evidence import collect_diagnostics_from_bytes, file_sha256
 
 
 def collect_diagnostics(

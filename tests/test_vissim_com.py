@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import vissim_com
+import ifc_relay.viswalk.vissim_com as vissim_com
 
 ROOT = Path(__file__).resolve().parent.parent
 

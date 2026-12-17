@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = ROOT.parent
 sys.path.insert(0, str(ROOT))
 
-from ifc_service import audit_ifc
+from ifc_relay.ifc.ifc_service import audit_ifc
 
 
 def find_large_ifc() -> Path:

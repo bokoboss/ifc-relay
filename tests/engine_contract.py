@@ -16,10 +16,9 @@ from typing import Any
 
 import pytest
 
-from ifc_semantic_service import write_semantic_model
+from ifc_relay.ifc.ifc_semantic_service import write_semantic_model
 
-ROOT = Path(__file__).resolve().parent.parent
-from project_paths import engine_path
+from ifc_relay.project_paths import engine_path
 
 ENGINE = engine_path()
 
@@ -33,7 +32,7 @@ def engine_validate(semantic: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
     val_path = tmp_path / "validation.json"
     write_semantic_model(sem_path, semantic)
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "vissim_build_adapter.py"),
+        [sys.executable, "-m", "ifc_relay.viswalk.vissim_build_adapter",
          "--project-root", str(project), "--input", str(sem_path),
          "--validation-output", str(val_path), "--validate-only", "--engine", str(ENGINE)],
         capture_output=True, text=True,

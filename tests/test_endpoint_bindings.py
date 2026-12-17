@@ -51,7 +51,7 @@ def request_for_endpoint(client, model, end, source_guid, request_id=None, depen
 
 @pytest.mark.parametrize("generated", [False, True])
 def test_start_and_end_bind_to_surveyed_receiving_surfaces(client, tmp_path, generated):
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     building = endpoint_building(generated=generated)
     before = prepare_endpoints(client, building, tmp_path / "endpoints.ifc")
@@ -163,8 +163,8 @@ def test_approved_walkable_surface_is_pinned_to_the_edit_revision(client, tmp_pa
 
 
 def test_anchor_roots_cannot_stand_in_for_the_selected_end_component():
-    from connectivity_service import analyze_connectivity
-    from engineering_edits import geometry_signature
+    from ifc_relay.engineering.connectivity_service import analyze_connectivity
+    from ifc_relay.engineering.engineering_edits import geometry_signature
 
     def area(key, bounds):
         return {"level_key": key, "polygon": list(box(*bounds).exterior.coords)[:-1]}
@@ -194,10 +194,10 @@ def test_anchor_roots_cannot_stand_in_for_the_selected_end_component():
 
 
 def test_receiving_parts_have_spatial_identity_and_duplicate_parts_are_ambiguous(client, tmp_path):
-    from engineering_edits import AreaEvidence
-    from stair_bindings import EndpointBindings
-    from stair_geometry import StairFrame
-    from stair_treatments import WalkingBands, _end_clearance
+    from ifc_relay.engineering.engineering_edits import AreaEvidence
+    from ifc_relay.engineering.stair_bindings import EndpointBindings
+    from ifc_relay.engineering.stair_geometry import StairFrame
+    from ifc_relay.engineering.stair_treatments import WalkingBands, _end_clearance
 
     building = endpoint_building()
     model = prepare_endpoints(client, building, tmp_path / "spatial-parts.ifc")

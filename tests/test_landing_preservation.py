@@ -6,7 +6,7 @@ from shapely.affinity import rotate, translate
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from semantic_geometry import merge_walkable_components
+from ifc_relay.ifc.semantic_geometry import merge_walkable_components
 from tests.ifc_factory import Building, semantic_for
 
 

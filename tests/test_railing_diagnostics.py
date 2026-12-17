@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 from shapely.geometry import box
 
-from railing_diagnostics import railing_interference
+from ifc_relay.engineering.railing_diagnostics import railing_interference
 
 
 def polygon(x0, y0, x1, y1):

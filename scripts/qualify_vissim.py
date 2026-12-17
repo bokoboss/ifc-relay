@@ -35,13 +35,13 @@ APP_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
+from ifc_relay.project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
 from a6_diagnostics import file_sha256  # noqa: E402
 
 
 def semantic_for_verification(out_dir: Path) -> Path:
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model, write_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
     from verify_vissim import build_verification_ifc
 
     ifc = out_dir / "verify_model.ifc"
@@ -55,8 +55,8 @@ def semantic_for_verification(out_dir: Path) -> Path:
 def semantic_for_ifc(ifc: Path, out_dir: Path) -> Path:
     import ifcopenshell
 
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model, write_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
 
     model = ifcopenshell.open(str(ifc))
     overrides = {e.GlobalId: "include" for cls in ("IfcStair", "IfcStairFlight", "IfcRamp", "IfcRampFlight")
@@ -69,8 +69,8 @@ def semantic_for_ifc(ifc: Path, out_dir: Path) -> Path:
 
 def qualify_one(prog_id: str, label: str, semantic_path: Path, root: Path) -> dict[str, Any]:
     """Build and read back one explicit COM target; never assess movement."""
-    from vissim_build_service import AdapterVerificationError, build_vissim_model, validate_engine_input
-    from vissim_readback import compare, read_network
+    from ifc_relay.viswalk.vissim_build_service import AdapterVerificationError, build_vissim_model, validate_engine_input
+    from ifc_relay.viswalk.vissim_readback import compare, read_network
 
     stages = dict.fromkeys(("geometry", "build", "adapter_verification", "readback"), "not_run")
     row: dict[str, Any] = {
@@ -210,9 +210,9 @@ def write_report(out_dir: Path, rows: list[dict[str, Any]], cross: list[dict[str
 
 
 def main() -> int:
-    from version import APP_VERSION
-    from vissim_com import registered_releases
-    from vissim_readback import same_network
+    from ifc_relay.version import APP_VERSION
+    from ifc_relay.viswalk.vissim_com import registered_releases
+    from ifc_relay.viswalk.vissim_readback import same_network
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--release", action="append", type=int, choices=(2025, 2026),

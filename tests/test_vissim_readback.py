@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from vissim_readback import compare, same_network
+from ifc_relay.viswalk.vissim_readback import compare, same_network
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,8 +60,8 @@ def test_release_against_release():
 def test_qualify_one_builds_with_exactly_that_release(tmp_path, monkeypatch):
     sys.path.insert(0, str(ROOT / "scripts"))
     import qualify_vissim
-    import vissim_build_service
-    import vissim_readback
+    import ifc_relay.viswalk.vissim_build_service as vissim_build_service
+    import ifc_relay.viswalk.vissim_readback as vissim_readback
 
     seen = {}
     report_path = tmp_path / "engine_report.json"
@@ -104,7 +104,7 @@ def test_qualify_one_builds_with_exactly_that_release(tmp_path, monkeypatch):
 def test_qualification_failure_keeps_stage_and_restores_explicit_target(tmp_path, monkeypatch):
     sys.path.insert(0, str(ROOT / "scripts"))
     import qualify_vissim
-    import vissim_build_service
+    import ifc_relay.viswalk.vissim_build_service as vissim_build_service
 
     sem = tmp_path / "sem.json"
     sem.write_text("{}", encoding="utf-8")
@@ -128,7 +128,7 @@ def test_qualification_failure_keeps_stage_and_restores_explicit_target(tmp_path
 def test_qualification_rejects_mismatched_target_and_failed_adapter_readback(tmp_path, monkeypatch):
     sys.path.insert(0, str(ROOT / "scripts"))
     import qualify_vissim
-    import vissim_build_service
+    import ifc_relay.viswalk.vissim_build_service as vissim_build_service
 
     sem = tmp_path / "sem.json"
     sem.write_text("{}", encoding="utf-8")
@@ -152,7 +152,7 @@ def test_nonzero_adapter_exit_preserves_saved_verification(tmp_path, monkeypatch
     from types import SimpleNamespace
     sys.path.insert(0, str(ROOT / "scripts"))
     import qualify_vissim
-    import vissim_build_service as service
+    import ifc_relay.viswalk.vissim_build_service as service
 
     sem = tmp_path / "sem.json"
     sem.write_text("{}", encoding="utf-8")

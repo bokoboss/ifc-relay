@@ -10,7 +10,7 @@ import venv
 
 import pytest
 
-import project_paths as paths
+import ifc_relay.project_paths as paths
 
 
 def test_checkout_root_follows_source_not_working_directory(tmp_path, monkeypatch):
@@ -81,17 +81,17 @@ def test_web_start_reopens_existing_library_from_outside_checkout(tmp_path, over
             (root / folder).mkdir()
     before = {p.relative_to(tmp_path) for p in tmp_path.rglob("*")}
 
-    env = dict(os.environ, PYTHONPATH=str(paths.CHECKOUT_ROOT),
-               PYTHONDONTWRITEBYTECODE="1", R2_TEST_CHECKOUT=str(checkout),
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", R2_TEST_CHECKOUT=str(checkout),
                VBB_PROJECT_ROOT=str(outside))
     env.pop("VBB_RUNTIME_DIR", None)
+    env.pop("PYTHONPATH", None)
     if override is not None:
         env["VBB_RUNTIME_DIR"] = str(absolute) if override == "absolute" else override
     result = subprocess.run(
         [sys.executable, "-c",
-         "import json, os; from pathlib import Path; import project_paths; "
+         "import json, os; from pathlib import Path; from ifc_relay import project_paths; "
          "project_paths.CHECKOUT_ROOT = Path(os.environ['R2_TEST_CHECKOUT']); "
-         "import app; p = app.project(); print(json.dumps([p.id, p.name, str(p.store.path)]))"],
+         "import ifc_relay.web.app as app; p = app.project(); print(json.dumps([p.id, p.name, str(p.store.path)]))"],
         cwd=outside, env=env, capture_output=True, text=True, check=True, timeout=30,
     )
     assert json.loads(result.stdout) == [identifier, "Existing", str(state)]
@@ -115,10 +115,12 @@ def test_windows_launchers_find_checkout_from_other_directory(tmp_path):
     for folder in (".venv", ".venv-desktop"):
         venv.EnvBuilder(with_pip=False).create(checkout / folder)
     (checkout / "uvicorn.py").write_text(
-        "from pathlib import Path\nimport sys\nprint(Path.cwd(), *sys.argv[1:], sep='\\n')",
+        "from pathlib import Path\nimport os, sys\nprint(Path.cwd(), os.environ['PYTHONPATH'], *sys.argv[1:], sep='\\n')",
         encoding="utf-8",
     )
-    (checkout / "desktop.py").write_text(
+    desktop_module = checkout / "src" / "ifc_relay" / "desktop" / "desktop.py"
+    desktop_module.parent.mkdir(parents=True)
+    desktop_module.write_text(
         "from pathlib import Path\nprint(Path.cwd(), Path(__file__).resolve(), sep='\\n')",
         encoding="utf-8",
     )
@@ -126,15 +128,16 @@ def test_windows_launchers_find_checkout_from_other_directory(tmp_path):
     env = dict(os.environ, VBB_RUNTIME_DIR=str(runtime), PYTHONDONTWRITEBYTECODE="1",
                R2_TEST_WEB=str(scripts / "start.ps1"),
                R2_TEST_DESKTOP=str(checkout / "start-desktop.bat"))
+    env.pop("PYTHONPATH", None)
     web = subprocess.run(
         ["powershell", "-NoProfile", "-Command",
          "function Start-Process {}; function Get-NetTCPConnection {}; & $env:R2_TEST_WEB -Port 18765"],
         cwd=outside, env=env, capture_output=True, text=True, check=True, timeout=30,
     )
-    assert web.stdout.splitlines()[-6:] == [str(checkout), "app:app", "--host", "127.0.0.1", "--port", "18765"]
+    assert web.stdout.splitlines()[-7:] == [str(checkout), str(checkout / "src"), "ifc_relay.web.app:app", "--host", "127.0.0.1", "--port", "18765"]
     desktop = subprocess.run(
         f'"{os.environ["COMSPEC"]}" /d /c call "%R2_TEST_DESKTOP%"',
         cwd=outside, env=env, capture_output=True, text=True, check=True, timeout=30,
     )
-    assert desktop.stdout.splitlines() == [str(outside), str(checkout / "desktop.py")]
+    assert desktop.stdout.splitlines() == [str(outside), str(desktop_module)]
     assert "exit_code=0" in (runtime / "logs" / "desktop-exit.log").read_text(encoding="ascii")

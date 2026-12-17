@@ -103,7 +103,7 @@ def test_larger_disconnected_correction_cannot_switch_the_receiving_network(clie
 
 
 def test_no_added_free_floor_reports_no_effect_and_manifest_keeps_confirmation(client, tmp_path, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
 
     before = _prepare(client, _building().write(tmp_path / "covered.ifc"))
     request = _issue_request(client, before, polygon=[[13, 1], [15, 1], [15, 3], [13, 3]])
@@ -143,7 +143,7 @@ def test_disconnected_zones_on_one_slab_have_distinct_spatial_identities(client,
     assert [left["id"], right["id"]] == [issue["id"] for issue in next_model["ifc_semantic"]["engineering_issues"]]
 
     from shapely.geometry import box
-    from engineering_edits import AreaEvidence
+    from ifc_relay.engineering.engineering_edits import AreaEvidence
     evidence = AreaEvidence(semantic["levels"], semantic["areas"], [], [], [], [], semantic["defaults"])
     duplicated = evidence.issues([(1, box(0, 0, 1, 1), True), (1, box(25, 1, 27, 2), False),
                                   (1, box(25, 1, 27, 2), False)])
@@ -151,9 +151,9 @@ def test_disconnected_zones_on_one_slab_have_distinct_spatial_identities(client,
 
 
 def test_replay_is_deterministic_when_engineering_inputs_arrive_in_reverse_order(client, tmp_path):
-    import app
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    import ifc_relay.web.app as app
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 
     building = _building()
     building.slab([(-7, 0), (-2, 0), (-2, 5), (-7, 5)], 0.0, building.storeys[0])

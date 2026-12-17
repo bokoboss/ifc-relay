@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ifc_semantic_service import assign_key_ranges
+from ifc_relay.ifc.ifc_semantic_service import assign_key_ranges
 from tests.ifc_factory import Building, semantic_for
 
 

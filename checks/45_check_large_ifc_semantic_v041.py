@@ -10,9 +10,9 @@ from pathlib import Path
 
 from fixture_paths import large_ifc_from_env
 
-from ifc_geometry_service import extract_ifc_geometry
-from ifc_semantic_service import build_semantic_model, write_semantic_model
-from vissim_build_service import validate_engine_input
+from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
+from ifc_relay.viswalk.vissim_build_service import validate_engine_input
 
 
 APP_DIR = Path(__file__).resolve().parents[1]

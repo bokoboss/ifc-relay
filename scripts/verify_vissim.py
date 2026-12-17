@@ -34,7 +34,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
+from ifc_relay.project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
 
 
 
@@ -54,7 +54,7 @@ class Report:
 
 
 def vissim_com_registered() -> tuple[bool, str]:
-    from vissim_com import resolve_prog_id
+    from ifc_relay.viswalk.vissim_com import resolve_prog_id
 
     prog_id, how = resolve_prog_id()
     return prog_id is not None, f"{prog_id} ({how})" if prog_id else how
@@ -145,7 +145,7 @@ def run_fixture1(rep: Report, root: Path) -> None:
 def build_verification_ifc(path: Path) -> dict[str, str]:
     from shapely.geometry import Polygon, box
 
-    from ifc_semantic_service import split_out_holes
+    from ifc_relay.ifc.ifc_semantic_service import split_out_holes
     from tests.ifc_factory import Building, add_opening, add_wall
 
     H = 3.4
@@ -204,9 +204,9 @@ def build_verification_ifc(path: Path) -> dict[str, str]:
 
 
 def run_vissim_build(rep: Report, root: Path, skip_build: bool) -> None:
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model, write_semantic_model
-    from vissim_build_service import build_vissim_model, validate_engine_input
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
+    from ifc_relay.viswalk.vissim_build_service import build_vissim_model, validate_engine_input
 
     ifc_path = rep.out_dir / "verify_model.ifc"
     try:

@@ -6,7 +6,7 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # repo root
 
 from shapely.geometry import Polygon
 
-from ifc_semantic_service import hole_polygons, merge_walkable_components
+from ifc_relay.ifc.ifc_semantic_service import hole_polygons, merge_walkable_components
 
 
 def rect(x1, y1, x2, y2):

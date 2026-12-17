@@ -10,10 +10,10 @@ import sys
 import os
 from pathlib import Path
 
-from project_paths import engine_path, project_root
+from ifc_relay.project_paths import engine_path, project_root
 
-from ifc_geometry_service import extract_ifc_geometry
-from ifc_semantic_service import build_semantic_model, write_semantic_model
+from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
 
 
 APP_DIR = Path(__file__).resolve().parents[1]

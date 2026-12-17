@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from project_state_schema import PROJECT_STATE_FILENAME
-from state_store import ProjectStateStore
+from ifc_relay.projects.project_state_schema import PROJECT_STATE_FILENAME
+from ifc_relay.projects.state_store import ProjectStateStore
 from tests.e2e.test_browser_workflow import _dock, _open, page, server
 from tests.test_build_diagnostics import LOG_NAME, PAYLOAD, ROUTE, seed_build
 from tests.test_endpoint_bindings import endpoint_building

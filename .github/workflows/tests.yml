@@ -21,7 +21,7 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - name: Install
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt -e .
       - name: Self-contained regression (synthetic IFC, no Vissim)
         run: python -m pytest -q tests
       - name: Static checks (checks/)
@@ -43,7 +43,7 @@ jobs:
             requirements-dev.txt
       - name: Install
         run: |
-          pip install -r requirements.txt -r requirements-dev.txt playwright==1.64.0   # pinned: visual references were taken with its Chromium
+          pip install -r requirements.txt -r requirements-dev.txt -e . playwright==1.64.0   # pinned: visual references were taken with its Chromium
           python -m playwright install --with-deps chromium
       - name: Three.js runtime (same files install.bat downloads)
         run: |

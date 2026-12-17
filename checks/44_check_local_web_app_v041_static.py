@@ -13,10 +13,10 @@ checks = []
 def add(name, ok):
     checks.append((name, bool(ok)))
 
-app = (ROOT / "app.py").read_text(encoding="utf-8")
-ifc = (ROOT / "ifc_service.py").read_text(encoding="utf-8")
-geom = (ROOT / "ifc_geometry_service.py").read_text(encoding="utf-8")
-semantic = (ROOT / "ifc_semantic_service.py").read_text(encoding="utf-8")
+app = (ROOT / "src/ifc_relay/web/app.py").read_text(encoding="utf-8")
+ifc = (ROOT / "src/ifc_relay/ifc/ifc_service.py").read_text(encoding="utf-8")
+geom = (ROOT / "src/ifc_relay/ifc/ifc_geometry_service.py").read_text(encoding="utf-8")
+semantic = (ROOT / "src/ifc_relay/ifc/ifc_semantic_service.py").read_text(encoding="utf-8")
 html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 js = "\n".join((ROOT / "static" / n).read_text(encoding="utf-8") for n in ("app.js", "app-plan.js", "app-model.js", "app-review.js", "app-tree.js", "app-build.js"))
 app3d = (ROOT / "static" / "app3d.js").read_text(encoding="utf-8")

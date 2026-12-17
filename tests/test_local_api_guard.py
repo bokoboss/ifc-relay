@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 
 def test_cross_site_and_foreign_host_are_refused(tmp_path):
-    import app as app_module
+    import ifc_relay.web.app as app_module
     assert app_module.project().store.path == tmp_path / "project_state.json"
     app_module.project().store.write({"isolation_sentinel": True})
     c = TestClient(app_module.app)
@@ -24,7 +24,7 @@ def test_cross_site_and_foreign_host_are_refused(tmp_path):
 def test_ui_files_are_revalidated():
     from fastapi.testclient import TestClient
 
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     c = TestClient(app_module.app)
     assert c.get("/static/app3d.js").headers.get("cache-control") == "no-cache"
@@ -37,7 +37,7 @@ def test_subprocess_app_state_uses_the_isolated_runtime():
     from pathlib import Path
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app; app.project().store.write({'isolated': True}); "
+        [sys.executable, "-c", "import ifc_relay.web.app as app; app.project().store.write({'isolated': True}); "
          "app.project().store.reset(); print(app.project().store.path)"],
         cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
     )

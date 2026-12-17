@@ -132,10 +132,10 @@ Use an existing user-level Python 3.14 installation and Microsoft Edge WebView2 
 
 ```bat
 py -3.14 -m venv .venv-desktop
-.venv-desktop\Scripts\python.exe -m pip install -r requirements-desktop.txt
+.venv-desktop\Scripts\python.exe -m pip install -r requirements-desktop.txt -e .
 ```
 
-If the virtual environment was created without pip and `uv` is already available, use `uv pip install --python .venv-desktop/Scripts/python.exe -r requirements-desktop.txt`.
+If the virtual environment was created without pip and `uv` is already available, use `uv pip install --python .venv-desktop/Scripts/python.exe -r requirements-desktop.txt -e .`.
 
 Run `start-desktop.bat` with the existing Web Mode assets in `static\vendor\`. If needed, copy `three.module.js`, `three.core.js` and `jsm\controls\OrbitControls.js` from an installed IFC Relay checkout so the OrbitControls relative import is preserved.
 
@@ -149,7 +149,7 @@ The desktop window uses the existing workbench from IFC import through review, P
 
 ```text
 install.bat  start.bat  verify_vissim.bat  qualify_vissim.bat   Windows entry points (no .exe)
-app.py                      FastAPI server (uvicorn app:app)
+app.py                      FastAPI server (uvicorn ifc_relay.web.app:app)
 ifc_service.py              IFC audit and storey/mesh listing
 ifc_geometry_service.py     IFC geometry extraction
 ifc_semantic_service.py     pedestrian model build: levels, floors, walls, stairs, key ranges
@@ -178,7 +178,7 @@ runtime/                    private projects, app outputs, evidence and snapshot
 local/  output/             machine-specific assets and CLI results (git-ignored)
 ```
 
-For development without the launchers: `pip install -r requirements.txt -r requirements-dev.txt`, then `python -m uvicorn app:app --host 127.0.0.1 --port 8765`. The browser needs the Three.js files in `static/vendor/` (`install.bat` downloads them).
+For development without the launchers: `pip install -r requirements.txt -r requirements-dev.txt -e .`, then `python -m uvicorn ifc_relay.web.app:app --host 127.0.0.1 --port 8765`. The browser needs the Three.js files in `static/vendor/` (`install.bat` downloads them).
 
 ## Engineering quality and roadmap
 
@@ -187,7 +187,7 @@ See [Product Vision & Scope](docs/PRODUCT_VISION.md) for acceptance criteria, ri
 Self-contained tests build synthetic IFC models in code and need no project files or Vissim:
 
 ```bash
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-dev.txt -e .
 python -m pytest tests
 ```
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from ifc_semantic_service import merge_walkable_components
+from ifc_relay.ifc.ifc_semantic_service import merge_walkable_components
 from tests.engine_contract import engine_validate, issue_types, requires_engine
 from tests.ifc_factory import Building, semantic_for
 
@@ -33,15 +33,15 @@ def test_building_with_slab_joints_has_one_continuous_floor(tmp_path):
     assert not sem["ifc_semantic"]["connectivity"]["isolated_zones"]
     repairs = sem["ifc_semantic"]["gap_repairs"]
     assert sorted(round(r["centroid"][0], 1) for r in repairs) == [6.0, 12.0]
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
     item = next(i for i in evaluate_gate(sem, None)["items"] if i["id"] == "gap_repairs")
     assert item["policy"] == "info" and item["count"] == 2 and item["identities"][0].startswith("L1@")
 
 
 @requires_engine
 def test_overlapping_manual_floor_is_accepted_by_the_engine(tmp_path):
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 
     b = Building([0.0, 3.4])
     b.slab([(0, 0), (10, 0), (10, 8), (0, 8)], 0.0, b.storeys[0])

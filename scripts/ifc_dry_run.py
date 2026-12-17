@@ -38,7 +38,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
+from ifc_relay.project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
 
 VISWALK_DISCLAIMER = (
     "ผ่านการตรวจ Geometry (Geometry Engine validation) ไม่ได้หมายความว่าผ่านการตรวจความถูกต้องใน Viswalk "
@@ -209,7 +209,7 @@ class DryRun:
 
     def audit(self, step: Step) -> dict[str, Any]:
         import ifcopenshell
-        from ifc_service import audit_ifc
+        from ifc_relay.ifc.ifc_service import audit_ifc
 
         audit = audit_ifc(self.ifc)
         model = ifcopenshell.open(str(self.ifc))
@@ -244,7 +244,7 @@ class DryRun:
         return audit
 
     def geometry(self, step: Step) -> dict[str, Any]:
-        from ifc_geometry_service import extract_ifc_geometry
+        from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
 
         geom = extract_ifc_geometry(self.ifc, cache_path=None, mode="simulation_relevant")
         failures = geom.get("mesh_failures", [])
@@ -266,7 +266,7 @@ class DryRun:
     def semantic(self, step: Step, geom: dict[str, Any]) -> Path:
         import ifcopenshell
 
-        from ifc_semantic_service import build_semantic_model, write_semantic_model
+        from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
 
         overrides: dict[str, str] = {}
         if self.include_stairs:
@@ -333,7 +333,7 @@ class DryRun:
         return path
 
     def engine(self, step: Step, sem_path: Path) -> None:
-        from vissim_build_service import validate_engine_input
+        from ifc_relay.viswalk.vissim_build_service import validate_engine_input
 
         result = validate_engine_input(APP_DIR, project_root(), sem_path)
         (self.private / "engine_validation.json").write_text(
@@ -617,7 +617,7 @@ def render_markdown(p: dict[str, Any]) -> str:
             L += ["", "Stair direction is derived from geometry and is **not certified** until checked in Vissim."]
         if sem.get("warnings"):
             try:
-                from ifc_semantic_service import OFF_LEVEL_MERGE_MAX
+                from ifc_relay.ifc.ifc_semantic_service import OFF_LEVEL_MERGE_MAX
             except Exception:  # noqa: BLE001 - report text only
                 OFF_LEVEL_MERGE_MAX = 0.40
             groups, rest = group_semantic_warnings(sem["warnings"])

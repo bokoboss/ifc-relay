@@ -8,8 +8,8 @@ import pytest
 def test_semantic_preparation_uses_its_own_ceiling(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
     for name in ("uploads", "semantic", "cache"):
@@ -40,7 +40,7 @@ def test_semantic_preparation_uses_its_own_ceiling(tmp_path, monkeypatch):
 
 
 def test_guard_still_refuses_beyond_the_limit(tmp_path):
-    from ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
     from tests.ifc_factory import Building
     b = Building([0.0, 3.0])
     for i in range(3):
@@ -52,8 +52,8 @@ def test_guard_still_refuses_beyond_the_limit(tmp_path):
 def test_view_limit_is_reported_in_plain_words(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
     for name in ("uploads", "semantic", "cache"):

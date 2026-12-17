@@ -8,8 +8,8 @@ from threading import Barrier, Event
 from fastapi.testclient import TestClient
 import pytest
 
-from state_store import ProjectStateStore, file_sha256
-from version import SEMANTIC_CONVERTER_VERSION
+from ifc_relay.projects.state_store import ProjectStateStore, file_sha256
+from ifc_relay.version import SEMANTIC_CONVERTER_VERSION
 
 
 ROUTE = "/api/build/diagnostics"
@@ -50,7 +50,7 @@ def seed_build(directory, state, guid="flight"):
 
 @pytest.fixture
 def module():
-    import app
+    import ifc_relay.web.app as app
     return app
 
 
@@ -214,7 +214,7 @@ def test_native_desktop_picker_uses_same_guarded_private_import(build, monkeypat
     client, _ = build
     token = client.get(ROUTE).json()["import_token"]
     monkeypatch.setitem(sys.modules, "webview", SimpleNamespace())
-    import desktop
+    import ifc_relay.desktop.desktop as desktop
 
     monkeypatch.setattr(desktop, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN="open")))
     bridge = desktop.DesktopBridge()

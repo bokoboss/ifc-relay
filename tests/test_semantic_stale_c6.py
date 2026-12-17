@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from state_store import ProjectStateStore
+from ifc_relay.projects.state_store import ProjectStateStore
 
 
 @pytest.fixture()
 def ctx(tmp_path, monkeypatch):
-    import app as module
+    import ifc_relay.web.app as module
 
     source = tmp_path / "model.ifc"
     source.write_bytes(b"synthetic-ifc-placeholder")

@@ -62,7 +62,7 @@ def test_engineer_can_include_an_off_level_slab(tmp_path):
 
 def test_flattened_step_is_a_viswalk_check(tmp_path):
     """ENG-02: a 0.25-0.40 m step merged into the floor is listed, not silent."""
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     b, sun, wet, mezz = _model()
     sem = semantic_for(b.write(tmp_path / "s.ifc"))

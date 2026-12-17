@@ -4,6 +4,9 @@ param([int]$Port = 8765)
 $ErrorActionPreference = "Stop"
 $App = Split-Path -Parent $PSScriptRoot
 Set-Location $App
+$Source = Join-Path $App "src"
+if ($env:PYTHONPATH) { $Source += ";$env:PYTHONPATH" }
+$env:PYTHONPATH = $Source
 $VPy = Join-Path $App ".venv\Scripts\python.exe"
 if (-not (Test-Path $VPy)) {
     Write-Host "Not installed yet. Run install.bat first." -ForegroundColor Yellow
@@ -20,4 +23,4 @@ if ($busy) {
 
 Write-Host "IFC Relay: $url  (close this window or press Ctrl+C to stop)"
 Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command", "Start-Sleep -Seconds 3; Start-Process '$url'"
-& $VPy -m uvicorn app:app --host 127.0.0.1 --port $Port
+& $VPy -m uvicorn ifc_relay.web.app:app --host 127.0.0.1 --port $Port
