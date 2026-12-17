@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -24,16 +26,18 @@ jobs:
         run: pip install -r requirements.txt -r requirements-dev.txt -e .
       - name: Self-contained regression (synthetic IFC, no Vissim)
         run: python -m pytest -q tests
-      - name: Static checks (checks/)
+      - name: Static checks (tools/checks/)
         run: |
-          python checks/42_check_walkable_merge_v041.py
-          python checks/44_check_local_web_app_v041_static.py
-          python checks/38_check_export_ui_v031.py
+          python tools/checks/42_check_walkable_merge_v041.py
+          python tools/checks/44_check_local_web_app_v041_static.py
+          python tools/checks/38_check_export_ui_v031.py
 
   browser-e2e:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -52,7 +56,7 @@ jobs:
           curl -fsSL -o static/vendor/three.module.js https://cdn.jsdelivr.net/npm/three@$V/build/three.module.js
           curl -fsSL -o static/vendor/three.core.js https://cdn.jsdelivr.net/npm/three@$V/build/three.core.js
           curl -fsSL -o static/vendor/jsm/controls/OrbitControls.js https://cdn.jsdelivr.net/npm/three@$V/examples/jsm/controls/OrbitControls.js
-          # same rewrite as scripts/install.ps1: bare 'three' import -> local module
+          # same rewrite as tools/windows/install.ps1: bare 'three' import -> local module
           sed -i "s#from 'three';#from '../../three.module.js';#; s#from \"three\";#from \"../../three.module.js\";#" static/vendor/jsm/controls/OrbitControls.js
           grep -q "three.module.js" static/vendor/jsm/controls/OrbitControls.js
       - name: Browser end-to-end (Chromium, software WebGL)

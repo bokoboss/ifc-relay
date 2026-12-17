@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ifc_relay.viswalk.diagnostic_evidence import collect_diagnostics_from_bytes, file_sha256
 
 

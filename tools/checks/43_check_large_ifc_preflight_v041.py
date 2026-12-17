@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import sys as _sys
 from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # repo root
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))  # repo root
 
 import json
 from pathlib import Path
 
-from fixture_paths import large_ifc_from_env
+from tools.checks.fixture_paths import large_ifc_from_env
 
 from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
 from ifc_relay.ifc.ifc_service import audit_ifc
 
 
-APP_DIR = Path(__file__).resolve().parents[1]
+APP_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = APP_DIR.parent
 CACHE_DIR = APP_DIR / "runtime" / "regression"
 

@@ -4,7 +4,7 @@ Run through verify_vissim.bat. Steps:
 
 1. Environment: Python packages, engine / base network location, Vissim COM.
 2. Automated tests (synthetic IFC) including engine-contract tests.
-3. Fixture #1 regression (checks/36_check_ifc_semantic_v03.py) if TallBuilding.ifc
+3. Fixture #1 regression (tools/checks/36_check_ifc_semantic_v03.py) if TallBuilding.ifc
    is available (VBB_FIXTURE1_IFC or the project root).
 4. Vissim COM build of a synthetic verification model that exercises the
    v0.5 work: straight stair, U-stair with landing level, flight ending
@@ -30,9 +30,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-APP_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(APP_DIR))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ifc_relay.project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
 
@@ -129,7 +128,7 @@ def run_fixture1(rep: Report, root: Path) -> None:
         return
     env = dict(os.environ, VBB_FIXTURE1_IFC=str(ifc), VBB_PROJECT_ROOT=str(root))
     proc = subprocess.run(
-        [sys.executable, "checks/36_check_ifc_semantic_v03.py"],
+        [sys.executable, "tools/checks/36_check_ifc_semantic_v03.py"],
         cwd=APP_DIR, env=env, capture_output=True, text=True,
     )
     (rep.out_dir / "fixture1.log").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
@@ -332,7 +331,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.ifc:
-        from ifc_dry_run import run_ifc_check
+        from tools.cli.ifc_dry_run import run_ifc_check
 
         if not args.skip_build:
             print("Note: --ifc runs a dry run only (no Vissim build). Use the app to build a real model.")

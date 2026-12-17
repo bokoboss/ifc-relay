@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$App = Split-Path -Parent $PSScriptRoot
+$App = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $App
 $Local = Join-Path $App "local"
 $Venv = Join-Path $App ".venv"

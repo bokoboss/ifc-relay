@@ -11,3 +11,6 @@ where = ["src"]
 
 [tool.setuptools.dynamic]
 version = {attr = "ifc_relay.version.APP_VERSION"}
+
+[tool.pytest.ini_options]
+cache_dir = ".cache/pytest"

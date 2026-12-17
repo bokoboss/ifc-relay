@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.a6_diagnostics import collect_diagnostics, main
+from tools.cli.a6_diagnostics import collect_diagnostics, main
 
 
 def _write_json(path, value):

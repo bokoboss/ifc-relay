@@ -37,7 +37,7 @@ def test_explicit_prog_id(monkeypatch):
 
 
 def test_windows_scripts_are_ascii_crlf():
-    for path in list(ROOT.glob("*.bat")) + list((ROOT / "scripts").glob("*.ps1")):
+    for path in list(ROOT.glob("*.bat")) + list((ROOT / "tools" / "windows").glob("*.ps1")):
         data = path.read_bytes()
         data.decode("ascii")
         assert b"\n" not in data.replace(b"\r\n", b""), f"{path.name} has LF-only line endings"

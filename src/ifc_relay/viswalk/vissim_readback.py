@@ -1,7 +1,7 @@
 """Read a built .inpx back through Vissim COM and compare it with what the
 Geometry Engine says it created (its ``*_geometry_engine_report.json``).
 
-Used by scripts/qualify_vissim.py to qualify a Vissim release: the file is
+Used by tools/cli/qualify_vissim.py to qualify a Vissim release: the file is
 reopened in the same release, and every level, area, obstacle and ramp/stair
 the engine reports must exist with the same level, height and z offsets.
 Collections and attribute names are the ones the engine itself writes.

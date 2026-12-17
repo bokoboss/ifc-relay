@@ -1,9 +1,9 @@
 import sys as _sys
 from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # repo root
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))  # repo root
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 appjs = "\n".join((ROOT / "static" / n).read_text(encoding="utf-8") for n in ("app.js", "app-plan.js", "app-model.js", "app-review.js", "app-tree.js", "app-build.js"))
 app = (ROOT / "src/ifc_relay/web/app.py").read_text(encoding="utf-8")

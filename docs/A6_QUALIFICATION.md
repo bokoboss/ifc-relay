@@ -52,7 +52,7 @@ No new solver, arbitrary global geometry tolerance changes, cloud upload, multi-
 After building with A6, use the unmodified INPX, its build manifest and its validation report. Save a fresh Viswalk initialization log; select it explicitly. From the repository root, for example (replace filenames with the actual local paths):
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\a6_diagnostics.py --manifest model_build_manifest.json --inpx model_viswalk.inpx --validation model_validation_v04.json --log model_viswalk.err --observed-initialization failed --output model_a6_diagnostics.json
+.\.venv\Scripts\python.exe tools\cli\a6_diagnostics.py --manifest model_build_manifest.json --inpx model_viswalk.inpx --validation model_validation_v04.json --log model_viswalk.err --observed-initialization failed --output model_a6_diagnostics.json
 ```
 
 Use a new output filename for each run; repeat --log for additional suffixed logs. The report checks INPX/validation hashes and actual COM target consistency, and maps parsed log messages to source objects with the existing parser. Unknown lines remain visible. Each finding starts unclassified and requires review; use the A6.2 categories above when investigating. The parser currently understands selected English messages; unsupported languages/formats remain unknown. UTF-8 and BOM-marked UTF-16 are auto-detected; use --encoding for a known legacy encoding.

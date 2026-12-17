@@ -2,7 +2,7 @@
 param([int]$Port = 8765)
 
 $ErrorActionPreference = "Stop"
-$App = Split-Path -Parent $PSScriptRoot
+$App = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $App
 $Source = Join-Path $App "src"
 if ($env:PYTHONPATH) { $Source += ";$env:PYTHONPATH" }

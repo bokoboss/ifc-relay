@@ -1,6 +1,6 @@
 # Checks
 
-Numbered regression scripts from earlier versions. Run from the repository root, e.g. `python checks/42_check_walkable_merge_v041.py`.
+Numbered regression scripts from earlier versions. Run from the repository root, e.g. `python tools/checks/42_check_walkable_merge_v041.py`.
 
 | Script | Needs | In CI |
 | --- | --- | --- |

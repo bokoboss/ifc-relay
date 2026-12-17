@@ -31,18 +31,17 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-APP_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(APP_DIR))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ifc_relay.project_paths import BASE_NETWORK_FILE, engine_path, project_root  # noqa: E402
-from a6_diagnostics import file_sha256  # noqa: E402
+from tools.cli.a6_diagnostics import file_sha256  # noqa: E402
 
 
 def semantic_for_verification(out_dir: Path) -> Path:
     from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
     from ifc_relay.ifc.ifc_semantic_service import build_semantic_model, write_semantic_model
-    from verify_vissim import build_verification_ifc
+    from tools.cli.verify_vissim import build_verification_ifc
 
     ifc = out_dir / "verify_model.ifc"
     overrides = build_verification_ifc(ifc)

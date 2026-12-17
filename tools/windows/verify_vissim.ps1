@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$App = Split-Path -Parent $PSScriptRoot
+$App = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $App
 $Source = Join-Path $App "src"
 if ($env:PYTHONPATH) { $Source += ";$env:PYTHONPATH" }
@@ -21,7 +21,7 @@ if (-not (Test-Path $VPy)) {
     Write-Host "Not installed yet. Run install.bat first." -ForegroundColor Yellow
     exit 1
 }
-$argsList = @("scripts\verify_vissim.py")
+$argsList = @("tools\cli\verify_vissim.py")
 if ($SkipBuild) { $argsList += "--skip-build" }
 if ($Ifc) {
     if (-not (Test-Path -LiteralPath $Ifc)) {

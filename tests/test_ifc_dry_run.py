@@ -8,9 +8,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from ifc_dry_run import classify_warning, run_ifc_check, sha256_of  # noqa: E402
+from tools.cli.ifc_dry_run import classify_warning, run_ifc_check, sha256_of  # noqa: E402
 from tests.engine_contract import requires_engine  # noqa: E402
 from tests.ifc_factory import Building, add_opening, add_wall  # noqa: E402
 
@@ -109,7 +108,7 @@ def test_missing_file_fails_cleanly(tmp_path):
 @requires_engine
 def test_verify_script_cli(tmp_path):
     ifc = _building().write(tmp_path / "cli.ifc")
-    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "verify_vissim.py"), "--ifc", str(ifc),
+    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "cli" / "verify_vissim.py"), "--ifc", str(ifc),
                            "--skip-build", "--no-open"], capture_output=True, text=True, cwd=ROOT,
                           env={**__import__("os").environ, "VBB_PROJECT_ROOT": str(tmp_path / "proj")})
     assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
@@ -149,7 +148,7 @@ def test_report_breaks_down_engine_warnings_and_groups_slab_offsets(tmp_path):
 
 
 def test_slab_offset_grouping_accepts_both_signs():
-    from ifc_dry_run import group_semantic_warnings
+    from tools.cli.ifc_dry_run import group_semantic_warnings
     ws = [f"Floor slab A{i} top (2.550 m) is +2.550 m from its storey floor; merged into level 1. Review whether it is a mezzanine or step."
           for i in range(4)]
     ws.append("Floor slab B top (1.730 m) is -0.270 m from its storey floor; merged into level 4. Review whether it is a mezzanine or step.")

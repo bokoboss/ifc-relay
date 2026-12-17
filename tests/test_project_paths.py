@@ -104,9 +104,9 @@ def test_windows_launchers_find_checkout_from_other_directory(tmp_path):
     checkout = tmp_path / "checkout with spaces"
     outside = tmp_path / "outside"
     outside.mkdir()
-    scripts = checkout / "scripts"
+    scripts = checkout / "tools" / "windows"
     scripts.mkdir(parents=True)
-    shutil.copyfile(paths.CHECKOUT_ROOT / "scripts" / "start.ps1", scripts / "start.ps1")
+    shutil.copyfile(paths.CHECKOUT_ROOT / "tools" / "windows" / "start.ps1", scripts / "start.ps1")
     shutil.copyfile(paths.CHECKOUT_ROOT / "start-desktop.bat", checkout / "start-desktop.bat")
     vendor = checkout / "static" / "vendor"
     (vendor / "jsm" / "controls").mkdir(parents=True)
