@@ -32,7 +32,7 @@ def test_curtain_wall_plates_and_members_become_obstacles(tmp_path):
 
 
 def test_member_outside_curtain_wall_is_review():
-    from ifc_service import recommendation
+    from ifc_relay.ifc.ifc_service import recommendation
     import ifcopenshell
     f = ifcopenshell.file(schema="IFC4")
     member = f.createIfcMember(ifcopenshell.guid.new())

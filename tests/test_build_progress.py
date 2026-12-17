@@ -3,7 +3,7 @@ from __future__ import annotations
 
 
 def _feed(lines):
-    from vissim_build_service import apply_progress_line
+    from ifc_relay.viswalk.vissim_build_service import apply_progress_line
     state = {"stage": "validate", "done": 0, "total": 0, "totals": {}}
     for line in lines:
         apply_progress_line(state, line + "\n")
@@ -30,8 +30,8 @@ def test_stages_and_counts_follow_the_engine_output():
 def test_progress_api_reports_a_finished_build():
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from vissim_build_service import progress_finish, progress_start
+    import ifc_relay.web.app as app_module
+    from ifc_relay.viswalk.vissim_build_service import progress_finish, progress_start
     progress_start()
     progress_finish(False, "Vissim did not start")
     p = TestClient(app_module.app).get("/api/build/progress").json()

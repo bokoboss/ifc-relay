@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from project_state_schema import PROJECT_STATE_FILENAME
+from ifc_relay.projects.project_state_schema import PROJECT_STATE_FILENAME
 from tests.e2e.test_browser_workflow import _dock, _open, page, server
 from tests.test_geometry_corrections import corridor_building
 

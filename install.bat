@@ -1,6 +1,6 @@
 @echo off
 setlocal
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install.ps1" %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\windows\install.ps1" %*
 set EXITCODE=%ERRORLEVEL%
 echo.
 pause

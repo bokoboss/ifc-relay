@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from vissim_build_service import build_failure_message
+from ifc_relay.viswalk.vissim_build_service import build_failure_message
 
 
 def test_traceback_survives_long_validation_output():
@@ -22,7 +22,7 @@ def test_com_server_execution_failure_gets_thai_hint():
 
 
 def test_preflight_reports_missing_base_network(tmp_path):
-    from vissim_build_service import build_preflight
+    from ifc_relay.viswalk.vissim_build_service import build_preflight
     problems = build_preflight(tmp_path / "local" / "base_empty.inpx")
     assert len(problems) == 1 and "base_empty.inpx" in problems[0] and "File > New" in problems[0]
     (tmp_path / "base.inpx").write_text("<network/>")
@@ -32,7 +32,7 @@ def test_preflight_reports_missing_base_network(tmp_path):
 def test_import_accepts_ifc_only():
     from fastapi.testclient import TestClient
 
-    import app as app_module
+    import ifc_relay.web.app as app_module
     client = TestClient(app_module.app)
     r = client.post("/api/import", files={"file": ("plan.pdf", b"%PDF-1.4", "application/pdf")})
     assert r.status_code == 400

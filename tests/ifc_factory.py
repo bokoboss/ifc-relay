@@ -111,8 +111,8 @@ class Building:
 
 
 def semantic_for(path: Path, overrides: dict[str, str] | None = None) -> dict[str, Any]:
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 
     geometry = extract_ifc_geometry(path)
     assert not geometry["mesh_failures"], geometry["mesh_failures"]

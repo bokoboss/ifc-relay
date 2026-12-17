@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from connectivity_service import analyze_connectivity
+from ifc_relay.engineering.connectivity_service import analyze_connectivity
 from tests.ifc_factory import Building, semantic_for
 from tests.test_endpoint_validation import _model
 
@@ -64,7 +64,7 @@ def _building(tmp_path):
 
 
 def test_connectivity_diagnostic_receives_the_models_own_defaults(tmp_path, monkeypatch):
-    import connectivity_service
+    import ifc_relay.engineering.connectivity_service as connectivity_service
 
     captured = {}
     real = connectivity_service.analyze_connectivity
@@ -80,8 +80,8 @@ def test_connectivity_diagnostic_receives_the_models_own_defaults(tmp_path, monk
 
 
 def test_a_failing_railing_diagnostic_does_not_stop_preparation_and_is_reported(tmp_path, monkeypatch):
-    import railing_diagnostics
-    from gate_service import gate_items
+    import ifc_relay.engineering.railing_diagnostics as railing_diagnostics
+    from ifc_relay.engineering.gate_service import gate_items
 
     def broken(*args, **kwargs):
         raise RuntimeError("degenerate railing geometry")

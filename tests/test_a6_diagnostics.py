@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.a6_diagnostics import collect_diagnostics, main
+from tools.cli.a6_diagnostics import collect_diagnostics, main
 
 
 def _write_json(path, value):
@@ -143,7 +143,7 @@ def test_missing_ground_groups_by_flight_and_end_without_inventing_sources(artif
 
 
 def test_shared_bytes_collector_matches_cli_without_writing_files(artifacts):
-    from diagnostic_evidence import collect_diagnostics_from_bytes
+    from ifc_relay.viswalk.diagnostic_evidence import collect_diagnostics_from_bytes
 
     manifest, network, validation, log = artifacts
     expected = collect_diagnostics(manifest, network, validation, [log], observed_initialization="failed")
@@ -160,7 +160,7 @@ def test_shared_bytes_collector_matches_cli_without_writing_files(artifacts):
 @pytest.mark.parametrize("name", ["../test_viswalk.err", "other.err", "test_viswalk.err.exe",
                                   r"..\test_viswalk.err"])
 def test_shared_collector_treats_log_name_as_data(artifacts, name):
-    from diagnostic_evidence import collect_diagnostics_from_bytes
+    from ifc_relay.viswalk.diagnostic_evidence import collect_diagnostics_from_bytes
 
     manifest, network, validation, log = artifacts
     with pytest.raises(ValueError, match="Log name"):
@@ -168,7 +168,7 @@ def test_shared_collector_treats_log_name_as_data(artifacts, name):
 
 
 def test_shared_collector_rejects_duplicate_names_case_insensitively(artifacts):
-    from diagnostic_evidence import collect_diagnostics_from_bytes
+    from ifc_relay.viswalk.diagnostic_evidence import collect_diagnostics_from_bytes
 
     manifest, network, validation, log = artifacts
     raw = log.read_bytes()

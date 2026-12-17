@@ -4,8 +4,8 @@ import pytest
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from ifc_geometry_service import extract_ifc_geometry
-from ifc_semantic_service import build_semantic_model
+from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 from tests.ifc_factory import Building
 
 

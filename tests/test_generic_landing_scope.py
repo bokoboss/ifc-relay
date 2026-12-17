@@ -1,7 +1,7 @@
 """P1-A safety boundary until real generic landing evidence is available."""
 import pytest
 
-from ifc_semantic_service import effective_status
+from ifc_relay.ifc.ifc_semantic_service import effective_status
 from tests.ifc_factory import Building, semantic_for
 
 

@@ -4,7 +4,7 @@ import pytest
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from gate_service import evaluate_gate
+from ifc_relay.engineering.gate_service import evaluate_gate
 from tests.ifc_factory import Building, semantic_for
 
 

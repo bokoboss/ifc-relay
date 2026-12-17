@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-import model_jobs
-from model_jobs import JobFailed
+import ifc_relay.model_jobs as model_jobs
+from ifc_relay.model_jobs import JobFailed
 
 
 def test_jobs_wait_when_their_estimates_do_not_fit(monkeypatch):
@@ -61,7 +61,7 @@ def test_a_worker_that_dies_is_reported_in_plain_words(tmp_path, monkeypatch):
 def test_iterator_that_cannot_start_is_an_error_not_an_empty_model(tmp_path, monkeypatch):
     import ifcopenshell.geom
 
-    from ifc_geometry_service import GeometryFailed, extract_ifc_geometry
+    from ifc_relay.ifc.ifc_geometry_service import GeometryFailed, extract_ifc_geometry
     from tests.ifc_factory import Building
 
     b = Building([0.0, 3.0])
@@ -80,11 +80,13 @@ def test_iterator_that_cannot_start_is_an_error_not_an_empty_model(tmp_path, mon
         extract_ifc_geometry(path)
 
 
-def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
+@pytest.mark.parametrize("in_process", [True, False], ids=["in-process", "spawn"])
+def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch, in_process):
+    monkeypatch.setenv("VBB_GEOMETRY_IN_PROCESS", "1" if in_process else "0")
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
     from tests.ifc_factory import Building
 
     for name in ("uploads", "semantic", "cache"):
@@ -113,9 +115,9 @@ def test_reimported_file_reuses_cached_geometry(tmp_path, monkeypatch):
 
 
 def test_elements_that_could_not_be_meshed_reach_the_checklist(tmp_path):
-    from gate_service import evaluate_gate
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.engineering.gate_service import evaluate_gate
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
     from tests.ifc_factory import Building
 
     b = Building([0.0, 3.0])
@@ -130,7 +132,7 @@ def test_elements_that_could_not_be_meshed_reach_the_checklist(tmp_path):
 
 
 def test_view_copy_simplifies_only_heavy_meshes():
-    from ifc_geometry_service import view_payload
+    from ifc_relay.ifc.ifc_geometry_service import view_payload
 
     heavy_v, heavy_i = [], []
     for k in range(400):                               # a finely tessellated 1 x 0.1 x 2 m door

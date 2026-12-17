@@ -1,7 +1,7 @@
 """Focused physical-clearance probes on unmodified automatic stair output."""
 import pytest
 
-from gate_service import evaluate_gate
+from ifc_relay.engineering.gate_service import evaluate_gate
 from tests.test_endpoint_bindings import prepare_endpoints
 from tests.test_geometry_corrections import corridor_building, edit_request
 from tests.test_manual_edits import client

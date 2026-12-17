@@ -18,11 +18,11 @@ def test_passage_opens_closed_room_and_obstacle_blocks(tmp_path):
         {"id": "E2", "kind": "obstacle", "level_key": 1, "polygon": [[3, 5], [5, 5], [5, 6], [3, 6]]},
         {"id": "E3", "kind": "walkable", "level_key": 1, "polygon": [[20, 0], [24, 0], [24, 4], [20, 4]]},
     ]
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
     sem = build_semantic_model(path, extract_ifc_geometry(path), ov, edits)
     info = sem["ifc_semantic"]
-    from manual_edits import polygon_fingerprint
+    from ifc_relay.engineering.manual_edits import polygon_fingerprint
     snapshots = info["manual_edits_snapshot"]
     assert [e["id"] for e in snapshots] == ["E1", "E2", "E3"]
     assert all(e["revision"] == 1 and e["shape_type"] == "polygon" for e in snapshots)
@@ -42,8 +42,8 @@ def test_passage_opens_closed_room_and_obstacle_blocks(tmp_path):
 def test_bad_edit_is_skipped_with_warning(tmp_path):
     b, ov = _two_storeys(with_stair=False)
     path = b.write(tmp_path / "bad.ifc")
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
     sem = build_semantic_model(path, extract_ifc_geometry(path), ov,
                                [{"id": "E9", "kind": "walkable", "level_key": 77, "polygon": [[0, 0], [1, 0], [1, 1]]}])
     assert sem["ifc_semantic"]["manual_edits_applied"]["skipped"] == 1
@@ -54,8 +54,8 @@ def test_bad_edit_is_skipped_with_warning(tmp_path):
 def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
@@ -89,7 +89,7 @@ def test_edits_api_marks_model_stale_and_is_used_on_regenerate(client, tmp_path)
 
 
 def test_edit_rebinds_by_height_or_is_reported_skipped():
-    from manual_edits import apply_manual_edits
+    from ifc_relay.engineering.manual_edits import apply_manual_edits
     sq = [[0, 0], [2, 0], [2, 2], [0, 2]]
     edits = [
         {"id": "E1", "kind": "obstacle", "level_key": 901, "level_z": 1.9, "polygon": sq},   # landing renumbered
@@ -106,7 +106,7 @@ def test_edit_rebinds_by_height_or_is_reported_skipped():
 
 
 def test_invalid_polygons_are_rejected():
-    from manual_edits import validate_edit
+    from ifc_relay.engineering.manual_edits import validate_edit
     assert validate_edit({"kind": "walkable", "polygon": [[0, 0], [1, 1], [1, 0], [0, 1]]}) == "polygon is self-intersecting"
     assert validate_edit({"kind": "walkable", "polygon": [[0, 0], [float("nan"), 0], [1, 1]]}) == "polygon has invalid coordinates"
 
@@ -137,7 +137,7 @@ def test_upload_size_limit(client, tmp_path, monkeypatch):
 
 
 def test_edit_review_states():
-    from manual_edits import edit_review_state
+    from ifc_relay.engineering.manual_edits import edit_review_state
     e = {"kind": "obstacle"}
     assert edit_review_state(e, None)["state"] == "pending"
     assert edit_review_state(e, {"applied": False, "reason": "no level at 5.70 m"}) == \
@@ -203,8 +203,8 @@ def _b1_seed(client, tmp_path, edits, *, use_explicit_snapshot=False):
     """Synthetic semantic read-back, with no IFC parsing or Vissim dependency."""
     import json
 
-    import app as app_module
-    from manual_edits import edit_revision, edit_shape_type, polygon_fingerprint
+    import ifc_relay.web.app as app_module
+    from ifc_relay.engineering.manual_edits import edit_revision, edit_shape_type, polygon_fingerprint
 
     records = [{**e} for e in edits]
     info = {
@@ -376,7 +376,7 @@ def test_b1_patch_rejects_invalid_geometry_and_shape_transitions(client, tmp_pat
 
 
 def test_b1_rectangle_tolerance_and_polygon_fingerprint():
-    from manual_edits import polygon_fingerprint, validate_edit
+    from ifc_relay.engineering.manual_edits import polygon_fingerprint, validate_edit
 
     square = [[0, 0], [2, 0], [2, 2], [0, 2]]
     almost = [[0, 0], [2, 0], [2.0000001, 2], [0, 2]]
@@ -471,7 +471,7 @@ def test_b1_micro_shift_passage_must_invalidate_semantic_and_cut_wall(client, tm
     Old 5-digit hashing treated these shapes as identical, incorrectly keeping
     Applied/semantic-ready even though the new passage intersects the wall.
     """
-    from manual_edits import apply_manual_edits, polygon_fingerprint
+    from ifc_relay.engineering.manual_edits import apply_manual_edits, polygon_fingerprint
 
     old_polygon = [[0, 1], [0.999999, 1], [0.999999, 2], [0, 2]]
     new_polygon = [[0, 1], [1.000001, 1], [1.000001, 2], [0, 2]]
