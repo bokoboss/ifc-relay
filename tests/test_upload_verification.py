@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-import state_store
-from state_store import ProjectStateStore, clear_verification_cache, prove_upload, verify_file
+import ifc_relay.projects.state_store as state_store
+from ifc_relay.projects.state_store import ProjectStateStore, clear_verification_cache, prove_upload, verify_file
 
 SOURCE = b"synthetic ifc content #1"
 SHA = hashlib.sha256(SOURCE).hexdigest()
@@ -186,7 +186,7 @@ def test_a_file_changing_while_it_is_hashed_proves_nothing(project, monkeypatch)
 
 
 def test_result_is_discarded_when_the_file_changes_between_proof_and_use(project, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     from fastapi import HTTPException
 
     store, source = project
@@ -202,7 +202,7 @@ def test_result_is_discarded_when_the_file_changes_between_proof_and_use(project
 
 
 def test_current_upload_proof_rejects_wrong_bytes_even_if_the_state_read_trusted_metadata(project, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     from fastapi import HTTPException
 
     store, source = project

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from revision_service import compare_revisions, report_messages
+from ifc_relay.ifc.revision_service import compare_revisions, report_messages
 from tests.ifc_factory import Building
 
 FLOOR = [(0.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)]
@@ -54,7 +54,7 @@ def test_compare_revisions_without_previous_file_checks_existence_only(tmp_path)
 
 
 def test_analyze_relocated_pending_revision_checks_the_verified_previous_upload(client, tmp_path):
-    import app
+    import ifc_relay.web.app as app
 
     a, b, _, moved, _ = _revisions(tmp_path)
     _import(client, a)
@@ -74,8 +74,8 @@ def test_analyze_relocated_pending_revision_checks_the_verified_previous_upload(
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     monkeypatch.setattr(app_module.project(), "uploads", tmp_path / "uploads")
     monkeypatch.setattr(app_module.project(), "store", ProjectStateStore(tmp_path / "state.json"))
@@ -136,7 +136,7 @@ def test_api_can_start_fresh(client, tmp_path):
 
 def _c3_edits(client):
     """Use existing project state to isolate the import state transition."""
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     records = [
         {"id": "E1", "uid": "persist-1", "revision": 2, "kind": "obstacle",
@@ -156,7 +156,7 @@ def _c3_edits(client):
 
 
 def test_reselect_exact_missing_source_restores_decisions_and_rejects_wrong_carry(client, tmp_path):
-    import app
+    import ifc_relay.web.app as app
 
     a, b, kept, *_ = _revisions(tmp_path)
     _import(client, a)
@@ -256,7 +256,7 @@ def test_c3_t04_same_guid_but_coordinate_context_mismatch(client, tmp_path):
     changed = tmp_path / "context_changed.ifc"
     model.write(str(changed))
 
-    from revision_service import compare_project_identity, inspect_project_identity
+    from ifc_relay.ifc.revision_service import compare_project_identity, inspect_project_identity
     comparison = compare_project_identity(inspect_project_identity(a), inspect_project_identity(changed))
     assert comparison["status"] == "mismatch"
     assert "contexts" in " ".join(comparison["reasons"])
@@ -304,7 +304,7 @@ def test_c3_t06_superseded_token_and_upload_identity(client, tmp_path):
 
 
 def test_c3_expired_token_conflict_preserves_old_state(client, tmp_path, monkeypatch):
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     _import(client, a)
@@ -319,7 +319,7 @@ def test_c3_expired_token_conflict_preserves_old_state(client, tmp_path, monkeyp
 
 
 def test_c3_failed_confirmation_after_concurrent_selection_change(client, tmp_path):
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     _import(client, a)
@@ -346,7 +346,7 @@ def test_c3_rejects_invalid_file_with_existing_project(client, tmp_path):
 
 def test_c3_pending_file_bytes_tampered_same_size_rejected(client, tmp_path):
     from pathlib import Path
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     _import(client, a)
@@ -376,7 +376,7 @@ def test_c3_spatial_container_placement_change_blocks_manual_carry(tmp_path):
     changed = tmp_path / "site_translated.ifc"
     model.write(str(changed))
 
-    from revision_service import inspect_project_identity, compare_project_identity
+    from ifc_relay.ifc.revision_service import inspect_project_identity, compare_project_identity
     old_id = inspect_project_identity(first)
     new_id = inspect_project_identity(changed)
     assert old_id["project_guid"] == new_id["project_guid"]
@@ -397,7 +397,7 @@ def test_c3_site_globalid_recreation_alone_does_not_count_as_coordinate_mismatch
     changed = tmp_path / "site_guid_changed.ifc"
     model.write(str(changed))
 
-    from revision_service import inspect_project_identity, compare_project_identity
+    from ifc_relay.ifc.revision_service import inspect_project_identity, compare_project_identity
     old_id = inspect_project_identity(first)
     new_id = inspect_project_identity(changed)
     assert old_id["project_guid"] == new_id["project_guid"]
@@ -410,7 +410,7 @@ def test_c3_site_globalid_recreation_alone_does_not_count_as_coordinate_mismatch
 def test_c3_staging_separated_and_promoted_only_after_confirmation(client, tmp_path):
     """Keep pending bytes off committed upload paths; confirmation promotes once."""
     from pathlib import Path
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     first = _import(client, a)
@@ -434,7 +434,7 @@ def test_c3_staging_separated_and_promoted_only_after_confirmation(client, tmp_p
 
 def test_c3_staging_cancel_and_invalid_confirmation_do_not_promote(client, tmp_path):
     from pathlib import Path
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     _import(client, a)
@@ -462,7 +462,7 @@ def test_c3_restarted_app_collects_only_old_staging_orphans(client, tmp_path, mo
     """Crash recovery does not delete young files or committed historical IFCs."""
     import os
     import time
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     a, b, *_ = _revisions(tmp_path)
     first = _import(client, a)

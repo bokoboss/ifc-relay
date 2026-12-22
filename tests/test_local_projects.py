@@ -9,15 +9,15 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
-from local_projects import Library, DIAGNOSTICS, PROJECT_STATE_FILENAME, LEGACY_STATE_FILENAME
-from state_store import file_sha256
+from ifc_relay.projects.local_projects import Library, DIAGNOSTICS, PROJECT_STATE_FILENAME, LEGACY_STATE_FILENAME
+from ifc_relay.projects.state_store import file_sha256
 from tests.test_build_diagnostics import seed_build, post_logs, ROUTE
-from version import SEMANTIC_CONVERTER_VERSION
+from ifc_relay.version import SEMANTIC_CONVERTER_VERSION
 
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     library = Library(tmp_path / "runtime", tmp_path / "assets")
     monkeypatch.setattr(app, "library", library)
     client = TestClient(app.app)
@@ -115,7 +115,7 @@ def test_snapshot_restore_rebases_files_preserves_evidence_and_rejects_corruptio
 
 
 def test_busy_request_blocks_switch_and_snapshot(local, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     library, client = local
     started, release = Event(), Event()
     original = library.active.store.read
@@ -146,7 +146,7 @@ def test_busy_request_blocks_switch_and_snapshot(local, monkeypatch):
 def test_native_picker_and_stale_bridge(local, monkeypatch):
     library, client = local
     monkeypatch.setitem(sys.modules, "webview", SimpleNamespace())
-    import desktop
+    import ifc_relay.desktop.desktop as desktop
     monkeypatch.setattr(desktop, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN="open")))
     bridge = desktop.DesktopBridge()
     token = library.active.token
@@ -185,7 +185,7 @@ def test_unsafe_ids_links_and_recovery(local, monkeypatch):
     library.selection.write_text("{")
     broken = Library(library.root, library.assets)
     assert broken.catalog()["active"] is None
-    import app
+    import ifc_relay.web.app as app
     monkeypatch.setattr(app, "library", broken)
     client.headers["X-Project-Session"] = broken.active.token
     assert client.post("/api/project/reset").status_code == 409
@@ -194,7 +194,7 @@ def test_unsafe_ids_links_and_recovery(local, monkeypatch):
 
 
 def test_foreign_references_and_failed_publication_do_not_replace_selection(local, monkeypatch):
-    import local_projects
+    import ifc_relay.projects.local_projects as local_projects
     library, client = local
     change(client, "new", name="A")
     first = library.active

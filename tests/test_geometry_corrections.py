@@ -4,8 +4,8 @@ from ifcopenshell.api import run
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from engineering_edits import AreaEvidence, Confirmation, bind_confirmation
-from engineering_geometry import GeometryCorrections
+from ifc_relay.engineering.engineering_edits import AreaEvidence, Confirmation, bind_confirmation
+from ifc_relay.engineering.engineering_geometry import GeometryCorrections
 from tests.ifc_factory import Building
 from tests.test_endpoint_bindings import prepare_endpoints
 from tests.test_engineering_edits import _regenerate
@@ -41,7 +41,7 @@ def test_other_slab_intrusion_still_blocks_clearance(client, tmp_path, case):
 
 @pytest.mark.parametrize("input_kind", ["legacy", "selection", "revision"])
 def test_impact_reports_invalidation_without_edit_mutation(input_kind):
-    from correction_impact import correction_impact
+    from ifc_relay.engineering.correction_impact import correction_impact
 
     edit = {"uid": "corridor", "id": "E1", "kind": "corridor_set", "issue_id": "target",
             "target": {"flight_global_id": "flight"}}
@@ -137,7 +137,7 @@ def test_guarded_corridor_narrowing_and_splitting(client, tmp_path, intervals):
 
 
 def test_clip_from_real_ifc_footprint_hole_preserves_source_and_manifests_impact(client, tmp_path, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     import json
     from pathlib import Path
 
@@ -167,8 +167,8 @@ def test_clip_from_real_ifc_footprint_hole_preserves_source_and_manifests_impact
 
 
 def test_source_physical_interference_survives_zero_emitted_pieces():
-    from gate_service import evaluate_gate
-    from railing_diagnostics import railing_interference
+    from ifc_relay.engineering.gate_service import evaluate_gate
+    from ifc_relay.engineering.railing_diagnostics import railing_interference
 
     levels = [{"key": 1, "z": 0, "ifc_global_id": "L1"}, {"key": 2, "z": 1.5, "ifc_global_id": "L2"}]
     part = {"type": "IfcRailing", "ifc_entity_id": 7, "ifc_global_id": "rail",
@@ -199,7 +199,7 @@ def test_source_physical_interference_survives_zero_emitted_pieces():
 
 
 def test_cross_level_manual_obstacles_constrain_corridors_and_endpoints(client, tmp_path):
-    from stair_treatments import WalkingBands
+    from ifc_relay.engineering.stair_treatments import WalkingBands
 
     building = corridor_building()
     prepare_endpoints(client, building, tmp_path / "cross-level.ifc")
@@ -293,7 +293,7 @@ def test_new_corrections_carry_only_on_matching_registered_revision(client, tmp_
 
 
 def test_impact_separates_intended_resolution_from_other_diagnostic_changes():
-    from correction_impact import correction_impact
+    from ifc_relay.engineering.correction_impact import correction_impact
 
     intended = {"id": "chosen", "kind": "isolated_zone", "target": {"source_global_ids": ["one"]}}
     other = {"id": "other", "kind": "isolated_zone", "target": {"source_global_ids": ["two"]}}
@@ -310,8 +310,8 @@ def test_impact_separates_intended_resolution_from_other_diagnostic_changes():
 
 
 def test_clip_and_corridor_claim_only_their_directly_addressed_findings():
-    from correction_impact import correction_impact
-    from engineering_edits import geometry_signature
+    from ifc_relay.engineering.correction_impact import correction_impact
+    from ifc_relay.engineering.engineering_edits import geometry_signature
 
     ref = ["storey", ["ground"]]
     projected = {"source_global_id": "rail", "target_type": "flight", "target_source_global_ids": ["flight"],

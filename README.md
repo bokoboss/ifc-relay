@@ -132,10 +132,10 @@ Use an existing user-level Python 3.14 installation and Microsoft Edge WebView2 
 
 ```bat
 py -3.14 -m venv .venv-desktop
-.venv-desktop\Scripts\python.exe -m pip install -r requirements-desktop.txt
+.venv-desktop\Scripts\python.exe -m pip install -r requirements-desktop.txt -e .
 ```
 
-If the virtual environment was created without pip and `uv` is already available, use `uv pip install --python .venv-desktop/Scripts/python.exe -r requirements-desktop.txt`.
+If the virtual environment was created without pip and `uv` is already available, use `uv pip install --python .venv-desktop/Scripts/python.exe -r requirements-desktop.txt -e .`.
 
 Run `start-desktop.bat` with the existing Web Mode assets in `static\vendor\`. If needed, copy `three.module.js`, `three.core.js` and `jsm\controls\OrbitControls.js` from an installed IFC Relay checkout so the OrbitControls relative import is preserved.
 
@@ -148,37 +148,31 @@ The desktop window uses the existing workbench from IFC import through review, P
 ## Repository layout
 
 ```text
-install.bat  start.bat  verify_vissim.bat  qualify_vissim.bat   Windows entry points (no .exe)
-app.py                      FastAPI server (uvicorn app:app)
-ifc_service.py              IFC audit and storey/mesh listing
-ifc_geometry_service.py     IFC geometry extraction
-ifc_semantic_service.py     pedestrian model build: levels, floors, walls, stairs, key ranges
-semantic_geometry.py        polygon helpers (footprints, floor merging, holes)
-semantic_walls.py           wall axes, door/opening shapes, multi-storey wall copies
-semantic_obstacles.py       columns, obstacles, curtain-wall panels
-connectivity_service.py     walking-zone connectivity (geometry-only)
-gate_service.py             before-build list: what stops the build, what to check in Viswalk
-manual_edits.py             engineer's plan edits (floor, obstacle, passage, exit)
-ifc_vertical_service.py     stairs/ramps, landings, up-direction review
-revision_service.py         carry review decisions across IFC revisions
-vissim_build_service.py     validation and build orchestration
-vissim_build_adapter.py     subprocess adapter around the Geometry Engine (COM)
-vissim_readback.py          reopen a built .inpx via COM and compare with the engine report
-state_store.py  local_projects.py  project_paths.py  fixture_paths.py
-static/                     browser UI (Three.js runtime downloaded to static/vendor/)
-                            app.js core + app-plan / app-model / app-review / app-build.js, app3d.js viewer
+install.bat, start.bat, start-desktop.bat, verify_vissim.bat, qualify_vissim.bat
+pyproject.toml              editable package and pytest configuration
+src/ifc_relay/
+  web/                      FastAPI application (uvicorn ifc_relay.web.app:app)
+  desktop/                  Desktop bridge and native file picker
+  ifc/                      IFC audit, geometry extraction and semantic conversion
+  engineering/              review, corrections, stairs, connectivity and gate
+  projects/                 local libraries, project state and snapshots
+  viswalk/                  build adapter, validation, COM readback and diagnostics
+tools/
+  windows/                  PowerShell launchers, installation and qualification
+  cli/                      verification, qualification, dry runs and diagnostics
+  checks/                   numbered regression checks and local fixture lookup
+static/                     shared UI and installed Three.js
 engine/                     bundled Geometry Engine v0.3
-scripts/                    installer, launcher, verify and IFC dry-run scripts
-tests/                      pytest suite on synthetic IFC (runs in CI)
-checks/                     older numbered checks; 41/43/45/46 need a local IFC (VBB_LARGE_IFC)
+tests/                      synthetic IFC regression suite and browser references
 examples/                   sample engine input
-docs/                       design notes, product vision, history, sample report
-legacy/                     DXF/PDF prototypes, superseded checks and launchers (reference only)
-runtime/                    private projects, app outputs, evidence and snapshots (git-ignored)
-local/  output/             machine-specific assets and CLI results (git-ignored)
+docs/                       project documentation and history
+legacy/                     retired prototypes and launchers
+.cache/pytest/              generated local pytest cache (git-ignored)
+runtime/                    private projects, evidence and snapshots (git-ignored)
+local/, output/             machine-specific assets and CLI results (git-ignored)
 ```
 
-For development without the launchers: `pip install -r requirements.txt -r requirements-dev.txt`, then `python -m uvicorn app:app --host 127.0.0.1 --port 8765`. The browser needs the Three.js files in `static/vendor/` (`install.bat` downloads them).
+For development without the launchers: `pip install -r requirements.txt -r requirements-dev.txt -e .`, then `python -m uvicorn ifc_relay.web.app:app --host 127.0.0.1 --port 8765`. The browser needs the Three.js files in `static/vendor/` (`install.bat` downloads them).
 
 ## Engineering quality and roadmap
 
@@ -187,11 +181,11 @@ See [Product Vision & Scope](docs/PRODUCT_VISION.md) for acceptance criteria, ri
 Self-contained tests build synthetic IFC models in code and need no project files or Vissim:
 
 ```bash
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-dev.txt -e .
 python -m pytest tests
 ```
 
-The same suite runs on every pull request via GitHub Actions. Large-IFC regression scripts (`checks/41`, `43`, `45`, `46`) read the fixture path from `VBB_LARGE_IFC`, so project file names never need to appear in the repository. Engine-contract tests run the bundled `engine/05_geometry_engine_v03.py` in validate-only mode (no Vissim, no base network) on every run, including CI; `VBB_GEOMETRY_ENGINE` can point to another copy.
+The same suite runs on every pull request via GitHub Actions. Large-IFC regression scripts (`tools/checks/41`, `43`, `45`, `46`) read the fixture path from `VBB_LARGE_IFC`, so project file names never need to appear in the repository. Engine-contract tests run the bundled `engine/05_geometry_engine_v03.py` in validate-only mode (no Vissim, no base network) on every run, including CI; `VBB_GEOMETRY_ENGINE` can point to another copy.
 
 Browser tests (Playwright + Chromium, `VBB_E2E=1`) cover the workflow and compare the main screens with reference images in `tests/e2e/visual/` (3D canvas hidden; compared over 4x4-pixel blocks so font rendering differences between Linux images do not count). The references are taken in CI by the **visual references** workflow (Actions tab, or a commit message containing `[visual-refs]`) and record their Chromium build; a run with another build skips the comparison. CI uploads the actual and diff images when a screen differs.
 

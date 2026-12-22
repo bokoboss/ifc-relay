@@ -3,9 +3,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from engineering_edits import Confirmation, bind_confirmation
-from project_state_schema import LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME, ProjectStateError
-from state_store import ProjectStateStore
+from ifc_relay.engineering.engineering_edits import Confirmation, bind_confirmation
+from ifc_relay.projects.project_state_schema import LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME, ProjectStateError
+from ifc_relay.projects.state_store import ProjectStateStore
 
 
 def _store(tmp_path):
@@ -65,7 +65,7 @@ def test_migration_quarantines_unknown_and_malformed_records(tmp_path):
 
 @pytest.mark.parametrize("filename", [LEGACY_STATE_FILENAME, PROJECT_STATE_FILENAME])
 def test_future_project_is_rejected_without_import_or_reset(tmp_path, monkeypatch, filename):
-    import app
+    import ifc_relay.web.app as app
 
     store = _store(tmp_path)
     path = tmp_path / filename

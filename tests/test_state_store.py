@@ -5,7 +5,7 @@ import traceback
 
 import pytest
 
-from state_store import ProjectStateStore
+from ifc_relay.projects.state_store import ProjectStateStore
 from tests.test_state_concurrency import _hammer
 
 
@@ -33,7 +33,7 @@ def test_concurrent_reads_and_atomic_replacements(tmp_path, writers, readers):
 
 @pytest.mark.parametrize("winerror", [5, 32])
 def test_transient_windows_replace_failure_retries_same_complete_file(tmp_path, monkeypatch, winerror):
-    import state_store as module
+    import ifc_relay.projects.state_store as module
 
     store = ProjectStateStore(tmp_path / "project_state.json")
     store.write({"revision": "old"})
@@ -62,7 +62,7 @@ def test_transient_windows_replace_failure_retries_same_complete_file(tmp_path, 
 @pytest.mark.parametrize("winerror,attempts", [(5, 3), (32, 3), (None, 1)])
 def test_permanent_replace_failure_preserves_old_state_and_propagates(tmp_path, monkeypatch,
                                                                     winerror, attempts):
-    import state_store as module
+    import ifc_relay.projects.state_store as module
 
     store = ProjectStateStore(tmp_path / "project_state.json")
     store.write({"revision": "old"})

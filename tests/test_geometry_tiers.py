@@ -1,8 +1,8 @@
 """Core / review geometry tiers: slow review-rule elements load after the model."""
 from __future__ import annotations
 
-from ifc_geometry_service import extract_ifc_geometry
-from ifc_semantic_service import build_semantic_model
+from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 from tests.ifc_factory import Building
 
 

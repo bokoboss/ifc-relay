@@ -24,7 +24,7 @@ def isolated_runtime(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def isolated_project_state(tmp_path, monkeypatch, isolated_runtime):
     # API tests must never fall back to the operator's live project state.
-    import app as module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     monkeypatch.setattr(module.project(), "store", ProjectStateStore(tmp_path / "project_state.json"))

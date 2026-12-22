@@ -4,7 +4,7 @@ import math
 
 from shapely.geometry import Polygon
 
-from ifc_semantic_service import classify_unfilled_opening, wall_footprint_solidity
+from ifc_relay.ifc.ifc_semantic_service import classify_unfilled_opening, wall_footprint_solidity
 from tests.ifc_factory import Building, add_opening, add_wall, semantic_for
 
 FLOOR = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)]

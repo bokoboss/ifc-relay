@@ -5,7 +5,7 @@ import math
 import pytest
 from shapely.geometry import Polygon, box
 
-from ifc_vertical_service import (
+from ifc_relay.ifc.ifc_vertical_service import (
     cluster_landing_levels,
     flight_profile,
     match_level,
@@ -177,8 +177,8 @@ def test_included_unmapped_element_is_reported(tmp_path):
     beam = b.box("IfcBeam", 1, 1, 5, 1.3, 3.0, 3.4, b.storeys[0])
     path = b.write(tmp_path / "beam.ifc")
     # Beams are excluded from the default geometry cache; force-include one.
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
 
     geometry = extract_ifc_geometry(path, mode="full")
     sem = build_semantic_model(path, geometry, {beam.GlobalId: "include"})
@@ -226,7 +226,7 @@ def test_flight_ending_between_levels_prefers_storey_over_landing_level(tmp_path
 
 def test_receiving_level_requires_unambiguous_local_source_contact():
     from shapely.geometry import box
-    from ifc_vertical_service import match_supported_level
+    from ifc_relay.ifc.ifc_vertical_service import match_supported_level
 
     levels = [{"key": 1, "z": 0.0}, {"key": 2, "z": 3.0}, {"key": 3, "z": 3.0}]
     floor = {"level_key": 2, "polygon": box(3, 0, 5, 2), "global_id": "floor", "z": 3.0}

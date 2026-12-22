@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ifc_vertical_service import assign_landing_levels, cluster_landing_levels
+from ifc_relay.ifc.ifc_vertical_service import assign_landing_levels, cluster_landing_levels
 from tests.ifc_factory import Building, semantic_for
 
 
@@ -61,7 +61,7 @@ def test_height_only_far_landing_is_not_an_exact_endpoint_match(tmp_path):
 
 
 def test_referencing_another_storey_preserves_the_physical_support_identity(tmp_path):
-    from connectivity_service import analyze_connectivity
+    from ifc_relay.engineering.connectivity_service import analyze_connectivity
 
     b = Building([0, 3])
     floor = [(-2,-2), (7,-2), (7,5), (-2,5)]

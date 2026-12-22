@@ -4,7 +4,7 @@ import json
 
 from shapely.geometry import Polygon
 
-from state_store import ProjectStateStore
+from ifc_relay.projects.state_store import ProjectStateStore
 from tests.ifc_factory import Building, semantic_for
 
 

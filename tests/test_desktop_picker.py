@@ -1,6 +1,6 @@
+from importlib.util import find_spec
 import runpy
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -70,7 +70,7 @@ def test_windows_dialog_owned_and_disposed_on_sta(monkeypatch, caplog, kind, out
     monkeypatch.setitem(sys.modules, "System.Windows.Forms", SimpleNamespace(
         DialogResult=SimpleNamespace(OK="ok"), OpenFileDialog=Dialog, SaveFileDialog=Dialog,
     ))
-    desktop = runpy.run_path(str(Path(__file__).resolve().parents[1] / "desktop.py"))
+    desktop = runpy.run_path(find_spec("ifc_relay.desktop.desktop").origin)
     picker = desktop["windows_file_dialog"]
     args = dict(allow_multiple=True, save_filename="result.ifc", file_types=("Model files (*.ifc)",))
     window = SimpleNamespace(native=None if outcome == "missing" else owner)
@@ -90,7 +90,7 @@ def test_windows_dialog_owned_and_disposed_on_sta(monkeypatch, caplog, kind, out
 
 def test_windows_dialog_rejects_unsupported_type_before_using_owner(monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN="open", SAVE="save")))
-    desktop = runpy.run_path(str(Path(__file__).resolve().parents[1] / "desktop.py"))
+    desktop = runpy.run_path(find_spec("ifc_relay.desktop.desktop").origin)
     with pytest.raises(desktop["DesktopPickerError"]):
         desktop["windows_file_dialog"](object(), "folder")
     assert caplog.messages == ["Desktop file picker failed at unsupported-type"]

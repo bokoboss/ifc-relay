@@ -61,8 +61,8 @@ def _exit(eid, level, x0, y0, x1, y1):
 
 
 def _semantic_with(b, ov, path, edits):
-    from ifc_geometry_service import extract_ifc_geometry
-    from ifc_semantic_service import build_semantic_model
+    from ifc_relay.ifc.ifc_geometry_service import extract_ifc_geometry
+    from ifc_relay.ifc.ifc_semantic_service import build_semantic_model
     p = b.write(path)
     return build_semantic_model(p, extract_ifc_geometry(p), ov, edits)
 
@@ -94,8 +94,8 @@ def test_two_exits_join_their_networks(tmp_path):
 
 
 def test_exit_off_the_floor_falls_back_and_is_flagged(tmp_path):
-    from gate_service import evaluate_gate
-    from manual_edits import edit_review_state
+    from ifc_relay.engineering.gate_service import evaluate_gate
+    from ifc_relay.engineering.manual_edits import edit_review_state
     b, ov = _two_storeys(with_stair=True)
     sem = _semantic_with(b, ov, tmp_path / "e3.ifc", [_exit("E9", 1, 50, 50, 52, 52)])
     con = sem["ifc_semantic"]["connectivity"]

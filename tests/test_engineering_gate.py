@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gate_service import evaluate_gate
+from ifc_relay.engineering.gate_service import evaluate_gate
 from tests.engine_contract import engine_validate, requires_engine
 from tests.ifc_factory import semantic_for
 from tests.test_connectivity import _two_storeys
@@ -42,7 +42,7 @@ def test_failed_connectivity_and_skipped_edit_are_viswalk_checks():
 
 @requires_engine
 def test_isolated_room_is_a_viswalk_check_with_its_identity(tmp_path):
-    from gate_service import checklist_markdown
+    from ifc_relay.engineering.gate_service import checklist_markdown
     from tests.ifc_factory import add_wall
 
     b, ov = _two_storeys(with_stair=True)                    # closed room A in the L1 corner
@@ -70,8 +70,8 @@ def test_isolated_room_is_a_viswalk_check_with_its_identity(tmp_path):
 def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     for name in ("uploads", "semantic", "cache"):
         (tmp_path / name).mkdir()
@@ -83,7 +83,7 @@ def client(tmp_path, monkeypatch):
 
 @requires_engine
 def test_build_goes_ahead_with_viswalk_checks(client, tmp_path, monkeypatch):
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     calls = []
 
@@ -113,7 +113,7 @@ def test_build_goes_ahead_with_viswalk_checks(client, tmp_path, monkeypatch):
 
 @requires_engine
 def test_build_writes_viswalk_checklist(client, tmp_path, monkeypatch):
-    import app as app_module
+    import ifc_relay.web.app as app_module
 
     def fake_build(app_dir, root, semantic_path, source_name):
         out = tmp_path / "api_viswalk.inpx"
@@ -141,7 +141,7 @@ def test_build_writes_viswalk_checklist(client, tmp_path, monkeypatch):
 
 def test_all_closed_passage_candidates_reach_the_checklist():
     """ENG-01: no display cap on the list the checklist is built from."""
-    import ifc_semantic_service
+    import ifc_relay.ifc.ifc_semantic_service as ifc_semantic_service
 
     assert not hasattr(ifc_semantic_service, "CANDIDATE_LIST_LIMIT")
     cands = [{"global_id": f"OP{n}", "classification": "passage_candidate", "decision": "auto"} for n in range(520)]
@@ -166,7 +166,7 @@ def test_passage_that_cut_no_wall_is_a_viswalk_check():
 def test_result_of_an_older_generation_is_not_recorded(client, tmp_path):
     """ENG-03: Generate A -> validate A starts -> Generate B -> A's result is refused,
     and A's file is not overwritten by B."""
-    import app as app_module
+    import ifc_relay.web.app as app_module
     from fastapi import HTTPException
 
     b, ov = _two_storeys(with_stair=True)
@@ -240,7 +240,7 @@ def test_c4_generated_landing_is_not_an_additional_storey():
 
 def test_c4_mock_build_records_both_warnings_and_unit_ids(client, tmp_path, monkeypatch):
     import json
-    import app as module
+    import ifc_relay.web.app as module
     from tests.test_stair_review import _model, _open, _prepare_gate
 
     calls = []

@@ -16,14 +16,14 @@ class FakeEngine:
 
 
 def test_falls_back_to_the_next_release_when_one_will_not_start():
-    from vissim_build_adapter import run_with_fallback
+    from ifc_relay.viswalk.vissim_build_adapter import run_with_fallback
     engine = FakeEngine({"Vissim.Vissim.2026"})
     assert run_with_fallback(engine, ["Vissim.Vissim.2026", "Vissim.Vissim.2025"]) == "Vissim.Vissim.2025"
     assert engine.tried == ["Vissim.Vissim.2026", "Vissim.Vissim.2025"]
 
 
 def test_other_errors_and_last_candidate_are_raised():
-    from vissim_build_adapter import run_with_fallback
+    from ifc_relay.viswalk.vissim_build_adapter import run_with_fallback
 
     class Broken(FakeEngine):
         def main(self):
@@ -39,7 +39,7 @@ def test_other_errors_and_last_candidate_are_raised():
 
 
 def test_candidates_explicit_choice_is_the_only_one(monkeypatch):
-    import vissim_com
+    import ifc_relay.viswalk.vissim_com as vissim_com
     monkeypatch.setattr(vissim_com, "registered_releases", lambda: [2026, 2025])
     monkeypatch.delenv("VBB_VISSIM_PROGID", raising=False)
     assert vissim_com.candidates() == ["Vissim.Vissim.2026", "Vissim.Vissim.2025"]
@@ -48,7 +48,7 @@ def test_candidates_explicit_choice_is_the_only_one(monkeypatch):
 
 
 def test_failure_message_names_the_vissim_tried(tmp_path):
-    from vissim_build_service import build_failure_message
+    from ifc_relay.viswalk.vissim_build_service import build_failure_message
     msg = build_failure_message(1, tmp_path / "b.log",
                                 "Vissim COM ProgID: Vissim.Vissim.2026 (attempt 1/1)\nConnecting...",
                                 "pywintypes.com_error: (-2146959355, 'Server execution failed', None, None)")
@@ -58,8 +58,8 @@ def test_failure_message_names_the_vissim_tried(tmp_path):
 def test_choice_api(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    import app as app_module
-    import vissim_com
+    import ifc_relay.web.app as app_module
+    import ifc_relay.viswalk.vissim_com as vissim_com
     monkeypatch.setattr(vissim_com, "registered_releases", lambda: [2026, 2025])
     monkeypatch.setattr(app_module, "SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(app_module, "_LAUNCH_PROGID", "")

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from connectivity_service import analyze_connectivity
+from ifc_relay.engineering.connectivity_service import analyze_connectivity
 import pytest
 from tests.test_engine_rectangles import _engine
 

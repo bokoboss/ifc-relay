@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from shapely.geometry import Polygon, box
 
-from ifc_vertical_service import direction_assessment, flight_profile
+from ifc_relay.ifc.ifc_vertical_service import direction_assessment, flight_profile
 from tests.ifc_factory import Building
 
 H = 3.4
@@ -63,8 +63,8 @@ def _model(tmp_path, *, with_ramp=False) -> tuple[Path, dict[str, str]]:
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    import app as app_module
-    from state_store import ProjectStateStore
+    import ifc_relay.web.app as app_module
+    from ifc_relay.projects.state_store import ProjectStateStore
 
     monkeypatch.setattr(app_module.project(), "uploads", tmp_path / "uploads")
     monkeypatch.setattr(app_module.project(), "cache", tmp_path / "cache")
@@ -168,7 +168,7 @@ def test_c4_three_review_units_then_partial_include_then_all_decided(client, tmp
 
 
 def test_c4_overview_cache_follows_selection_and_ifc_revision(client, tmp_path, monkeypatch):
-    import app as module
+    import ifc_relay.web.app as module
 
     calls = []
     run = module.model_jobs.run

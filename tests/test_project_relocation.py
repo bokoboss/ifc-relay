@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from state_store import ProjectStateStore
+from ifc_relay.projects.state_store import ProjectStateStore
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def moved(tmp_path):
 
 
 def test_restart_recovers_verified_source_and_keeps_old_polygons_draft_only(moved, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
 
     state_file, original, source, draft = moved
     before = [p.read_bytes() for p in (state_file, source, draft)]
@@ -71,7 +71,7 @@ def test_previous_converter_at_existing_path_is_stale(moved):
 
 
 def test_existing_wrong_original_is_not_bound_to_relocated_state(moved, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
 
     state_file, old, source, _ = moved
     wrong = Path(old["upload"]["path"])
@@ -88,7 +88,7 @@ def test_existing_wrong_original_is_not_bound_to_relocated_state(moved, monkeypa
 
 
 def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
 
     state_file, old, source, draft = moved
     artifact = state_file.parent / "previous.inpx"
@@ -111,7 +111,7 @@ def test_restart_never_serves_a_previous_converter_build(moved, monkeypatch):
 
 
 def test_current_converter_cannot_restore_another_generations_result(moved, monkeypatch):
-    import app
+    import ifc_relay.web.app as app
     import sys
     from types import ModuleType
 
@@ -124,7 +124,7 @@ def test_current_converter_cannot_restore_another_generations_result(moved, monk
     monkeypatch.setattr(app.project(), "store", ProjectStateStore(state_file))
     # Save eligibility uses the real bridge + ASGI routes, before opening a native dialog.
     monkeypatch.setitem(sys.modules, "webview", ModuleType("webview"))
-    from desktop import DesktopBridge
+    from ifc_relay.desktop.desktop import DesktopBridge
     bridge = DesktopBridge()
     for output in ("/api/build/latest/download", "manifest", "checklist"):
         assert bridge.save_output(output)["status"] == 404

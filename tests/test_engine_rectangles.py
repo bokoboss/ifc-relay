@@ -12,7 +12,7 @@ from tests.engine_contract import ENGINE, requires_engine
 
 
 def _engine():
-    from vissim_build_adapter import load_engine
+    from ifc_relay.viswalk.vissim_build_adapter import load_engine
     return load_engine(ENGINE, validate_only=True)
 
 

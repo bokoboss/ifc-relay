@@ -14,7 +14,7 @@ def _serialize(geometry):
 
 
 def test_serialization_removes_only_duplicate_grid_vertices_and_preserves_topology():
-    from export_geometry import serialize_polygon
+    from ifc_relay.viswalk.export_geometry import serialize_polygon
 
     first = Polygon([(0, 0), (0.00002, 0.00001), (4, 0), (4, 4), (0, 4)],
                     [[(1, 1), (2, 1), (2, 2), (1, 2)]])
@@ -33,7 +33,7 @@ def test_serialization_removes_only_duplicate_grid_vertices_and_preserves_topolo
     Polygon([(0, 0), (4, 0), (4, 4), (2.00003, 4), (2.00003, 1), (2, 1), (2, 4), (0, 4)]),
 ])
 def test_export_rejects_collapsed_openings_and_touching_components(shape):
-    from export_geometry import ExportTopologyError, serialize_polygon
+    from ifc_relay.viswalk.export_geometry import ExportTopologyError, serialize_polygon
 
     assert shape.is_valid
     with pytest.raises(ExportTopologyError):
@@ -59,7 +59,7 @@ def test_export_does_not_join_independent_areas_across_a_subgrid_gap(tmp_path):
 
 
 def test_grid_adjustment_removes_new_contact_only_within_orthogonal_export_representation():
-    from export_geometry import grid_aligned_stair, overlap_class
+    from ifc_relay.viswalk.export_geometry import grid_aligned_stair, overlap_class
 
     source = box(.00004, 0., 1.00004, 3.)
     before = box(0, 0, 1., 3.)
@@ -76,7 +76,7 @@ def test_grid_adjustment_removes_new_contact_only_within_orthogonal_export_repre
 
 
 def test_log_parser_recovers_keys_suffix_fields_and_unknown_messages():
-    from vissim_diagnostics import parse_log
+    from ifc_relay.viswalk.vissim_diagnostics import parse_log
 
     raw = (
         '﻿   Error\tThe obstacle "17: South: Glass" intersects with the bottom of ramp "55: Entry".'
@@ -103,7 +103,7 @@ def test_log_parser_recovers_keys_suffix_fields_and_unknown_messages():
 
 
 def test_readback_uses_one_declared_unit_profile_and_checks_physical_stair_width(tmp_path):
-    from vissim_readback import compare
+    from ifc_relay.viswalk.vissim_readback import compare
 
     path = tmp_path / "stairs.inpx"
     ramp = ('<ramp no="{key}" form="STRAIGHTRUN" type="STAIRWAY" footLen="2.8" usableWid="0.6" '
@@ -125,8 +125,8 @@ def test_readback_uses_one_declared_unit_profile_and_checks_physical_stair_width
 
 def test_saved_inpx_topology_and_readback_are_independent(tmp_path, monkeypatch):
     import json
-    import vissim_readback
-    from vissim_build_adapter import _check_saved_network
+    import ifc_relay.viswalk.vissim_readback as vissim_readback
+    from ifc_relay.viswalk.vissim_build_adapter import _check_saved_network
 
     path = tmp_path / "model.inpx"
     report = tmp_path / "report.json"
@@ -152,7 +152,7 @@ def test_saved_inpx_topology_and_readback_are_independent(tmp_path, monkeypatch)
 
 
 def test_readiness_keeps_physical_conflicts_and_endpoints_visible_without_blocking_draft():
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     sem = {"ifc_semantic": {"connectivity": {"zones": []},
                             "diagnostics": [{"code": "stair_endpoint_unresolved", "ids": ["flight"],
@@ -168,7 +168,7 @@ def test_readiness_keeps_physical_conflicts_and_endpoints_visible_without_blocki
 
 
 def test_source_railing_blocks_initialization_independently_of_draft_export():
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     row = {"source_global_id": "rail", "target_type": "flight", "target_key": 12,
            "overlap_class": "physical_walking_band", "disposition": "acknowledged"}
@@ -189,7 +189,7 @@ def test_source_railing_blocks_initialization_independently_of_draft_export():
 
 
 def test_source_issue_identity_survives_semantic_key_reallocation():
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     railing = {"source_global_id": "rail", "target_type": "flight", "target_key": 91,
                "target_source_global_ids": ["flight"], "overlap_class": "physical_walking_band"}
@@ -207,8 +207,8 @@ def test_source_issue_identity_survives_semantic_key_reallocation():
 
 
 def test_unknown_viswalk_severity_requires_review():
-    from gate_service import evaluate_gate
-    from vissim_diagnostics import parse_log
+    from ifc_relay.engineering.gate_service import evaluate_gate
+    from ifc_relay.viswalk.vissim_diagnostics import parse_log
 
     validation = {"build_allowed": True, "readback": {"passed": True},
                   "vissim_diagnostics": parse_log("Unexpected severity\tUnclassified message")}
@@ -218,8 +218,8 @@ def test_unknown_viswalk_severity_requires_review():
 
 
 def test_missing_corridor_identities_stay_distinct_in_connectivity_and_gate():
-    from connectivity_service import analyze_connectivity
-    from gate_service import evaluate_gate
+    from ifc_relay.engineering.connectivity_service import analyze_connectivity
+    from ifc_relay.engineering.gate_service import evaluate_gate
 
     flights = [{"key": key, "ifc_global_id": "flight", "corridor_count": 2, "corridor_index": index,
                 "start_level": 1, "end_level": 2, "polygon": [[0, 0], [0, 1], [2, 1], [2, 0]]}
@@ -235,7 +235,7 @@ def test_missing_corridor_identities_stay_distinct_in_connectivity_and_gate():
 
 def test_engine_error_severity_blocks_export_even_with_valid_polygons(tmp_path, monkeypatch):
     from tests.test_engine_rectangles import _engine
-    from vissim_build_adapter import _validation_and_plan
+    from ifc_relay.viswalk.vissim_build_adapter import _validation_and_plan
 
     engine = _engine()
     path = tmp_path / "semantic.json"
