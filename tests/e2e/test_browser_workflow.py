@@ -117,6 +117,28 @@ def test_clean_model_enables_build_without_acknowledgement(page, tmp_path):
     assert page.errors == []
 
 
+def test_saved_project_reopens_when_diagnostics_script_is_delayed(page, tmp_path):
+    building = Building([0.0, 3.4])
+    building.slab([(0, 0), (12, 0), (12, 8), (0, 8)], 0.0, building.storeys[0])
+    _open(page, building.write(tmp_path / "reopen.ifc"))
+    error_count = len(page.errors)
+
+    def delay_diagnostics(route):
+        response = route.fetch()
+        # Let the project's initial API requests complete before diagnostics loads.
+        time.sleep(0.85)
+        route.fulfill(response=response)
+
+    page.route("**/app-diagnostics.js?*", delay_diagnostics)
+    page.reload()
+    page.wait_for_function(
+        "/12 triangles.*WebGL/.test(document.getElementById('viewerStatus').textContent)",
+        timeout=120000,
+    )
+    assert "reopen.ifc" in page.text_content("#fileMeta")
+    assert page.errors[error_count:] == []
+
+
 def test_bim_tree_opens_storey_class_element(page, tmp_path):
     """Left panel tree: storey -> IFC class -> element; clicking shows it in the viewer."""
     b, _ = _two_storeys(with_stair=False)

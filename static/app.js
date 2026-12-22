@@ -436,7 +436,7 @@ function renderInactiveEditNotice(state) {
 }
 
 document.getElementById('staleRegenerateBtn').addEventListener('click', () => generateSemanticBtn.click());
-if (!desktopMode) setTimeout(refreshWorkflowState, 0);
+if (!desktopMode) document.addEventListener('DOMContentLoaded', refreshWorkflowState, { once: true });
 
 // Left-panel search over the loaded IFC objects.
 (() => {
